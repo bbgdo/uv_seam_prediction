@@ -1,84 +1,66 @@
 # UV Seam Prediction
 
-PyTorch tooling for UV seam prediction on triangulated OBJ meshes.
+Predict UV seam edges on triangulated OBJ meshes with GraphSAGE-LSTM, GATv2, or SparseMeshCNN. The repository includes two dataset builders, training and feature ablations, checkpoint reevaluation, inference with topology postprocessing, and a Blender add-on.
 
-Maintained entrypoints:
+## Install on CPU
 
-- `preprocessing/build_gnn_dataset.py` for GraphSAGE/GATv2 PyG datasets
-- `preprocessing/build_meshcnn_dataset.py` for SparseMeshCNN datasets
-- `tools/run_training.py` for single GraphSAGE, GATv2, and SparseMeshCNN training
-- `tools/run_feature_ablations.py` for GraphSAGE, GATv2, and SparseMeshCNN ablations
-- `tools/predict_seams.py` for inference
-- `tools/evaluate_saved_models.py` for reevaluating saved GraphSAGE/GATv2 checkpoints
+Create a virtual environment with Python 3.11.
 
-## Reproducibility Workflow
-
-Build the maintained PyG datasets:
-
-```bash
-python preprocessing/build_gnn_dataset.py data/objs --feature-group paper14 --endpoint-order fixed --save --output datasets/gnn_paper14.pt
-python preprocessing/build_gnn_dataset.py data/objs --feature-group custom --enable-ao --enable-dihedral --enable-symmetry --enable-density --enable-thickness-sdf --endpoint-order fixed --save --output datasets/gnn_custom.pt
+```sh
+python -m venv .venv
 ```
 
-Build one SparseMeshCNN custom superset dataset for all SparseMeshCNN ablations:
+On Windows PowerShell activate it with `.venv\Scripts\Activate.ps1`. On POSIX shells use `. .venv/bin/activate`. Then select CPU PyTorch and install the project dependencies.
 
-```bash
-python preprocessing/build_meshcnn_dataset.py data/objs --feature-group custom --enable-ao --enable-dihedral --enable-symmetry --enable-density --enable-thickness-sdf --endpoint-order fixed --output datasets/sparsemeshcnn_custom_superset.pt --overwrite
+```sh
+python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.10.0
+python -m pip install -r requirements.txt
+python -m pip check
 ```
 
-Run a single training job:
+For regression tests, install `requirements-dev.txt` and run `python -m pytest -q -rs`. The suite reports CUDA-specific skips on a CPU host. For optional training plots and SparseMeshCNN TensorBoard logging, install `requirements-reporting.txt`.
 
-```bash
-python tools/run_training.py --model graphsage --dataset datasets/gnn_paper14.pt --feature-group paper14 --run-dir runs/models/graphsage_paper14
-python tools/run_training.py --model gatv2 --dataset datasets/gnn_custom.pt --feature-group custom --enable-ao --enable-dihedral --enable-symmetry --enable-density --enable-thickness-sdf --run-dir runs/models/gatv2_custom
-python tools/run_training.py --model sparsemeshcnn --dataset datasets/sparsemeshcnn_custom_superset.pt --feature-group custom --enable-ao --enable-dihedral --enable-symmetry --enable-density --enable-thickness-sdf --run-dir runs/models/sparsemeshcnn_custom
+For CUDA, install the PyTorch 2.10.0 build that matches your platform before installing the core requirements. The previous CUDA 12.6 dependency snapshot is kept for reference. [Legacy dependency snapshot](requirements-legacy-cu126.txt)
+
+## Try both dataset builders
+
+Build from the original synthetic mesh in `examples/`. Each command writes a dataset and a JSON manifest for one mesh with five edges, four labeled seams, and 14 features per edge.
+
+```sh
+python preprocessing/build_gnn_dataset.py examples --feature-group paper14 --endpoint-order fixed --save --output runs/demo/gnn.pt
+python preprocessing/build_meshcnn_dataset.py examples --feature-group paper14 --endpoint-order fixed --output runs/demo/meshcnn.pt
 ```
 
-Run GraphSAGE and GATv2 feature ablations on the custom superset dataset:
+Use the GNN format for GraphSAGE and GATv2, and the SparseMeshCNN format for SparseMeshCNN. Training meshes need UV indices on each face corner. See the builder options for preparing your own data. [Preprocessing](preprocessing/README.md)
 
-```bash
-python tools/run_feature_ablations.py --model graphsage --gnn-dataset datasets/gnn_custom.pt --experiments control14 ao density ao_dihedral_symmetry_density_sdf --seeds 7 11 19 --epochs 100 --output-root runs/ablations/graphsage --generate-splits
-python tools/run_feature_ablations.py --model gatv2 --gnn-dataset datasets/gnn_custom.pt --seeds 7 11 19 --epochs 100 --output-root runs/ablations/gatv2 --generate-splits
+## Train, compare features, and reevaluate
+
+Use `tools/run_training.py` for a single run and `tools/run_feature_ablations.py` for feature comparisons. The CSIT component analysis and final comparison used different epoch budgets, seed sets, and GraphSAGE aggregations. The model guide records the settings, commands, report outputs, and reevaluation procedure. [Models and experiments](models/README.md)
+
+## Predict seams
+
+Use a compatible `best_model.pth` and its adjacent `config.json`, or pass the config with `--config-json`. Load datasets and checkpoints from trusted sources. This example uses a raw cutoff of `0.5`.
+
+```sh
+python tools/predict_seams.py --mesh-path examples/two_triangles.obj --model-weights runs/checkpoints/best_model.pth --feature-bundle auto --device cpu --threshold 0.5 --no-postprocess --output-json runs/demo/seams.json
 ```
 
-Run SparseMeshCNN ablations on the single custom superset dataset:
+Automatic inference uses the feature metadata and saved endpoint order. Older configs without endpoint order use `random` for `paper14` and `fixed` for `custom`. Prediction accepts historical SparseMeshCNN aliases, GraphSAGE mean aggregation, alternative GNN hidden-width keys, and wrapped state dictionaries. Reevaluation requires the supported saved-run schema and matching data.
 
-```bash
-python tools/run_feature_ablations.py --model sparsemeshcnn --meshcnn-dataset datasets/sparsemeshcnn_custom_superset.pt --seeds 7 11 19 --epochs 100 --output-root runs/ablations/sparsemeshcnn --generate-splits
+Enable `--postprocess` to skeletonize seams, bridge gaps, and prune short branches. `--threshold` still controls raw diagnostics. The topology pipeline starts with its own `--postprocess-tau-low` candidate cutoff and writes stage diagnostics to the prediction JSON.
+
+## Use the Blender add-on
+
+Zip the add-on directory with `uv_seam_predictor/` at the archive root. Install the ZIP from Blender's Add-ons preferences and enable **ML Seams**. The add-on declares Blender 4.0 as its minimum version.
+
+```sh
+python -m zipfile -c uv_seam_predictor.zip blender_addon/uv_seam_predictor
 ```
 
-Run inference with the maintained bridge:
+In the add-on preferences, set **Python Executable** to your external environment's Python and **Prediction Script** to `tools/predict_seams.py` in this checkout. Select a mesh with viewport modifiers disabled. In **3D View > Sidebar > Auto Seams**, choose the weights file, set the threshold, and run **Predict Seams**. Keep the model's `config.json` beside the weights. The panel also provides manual gap filling, dangling seam cleanup, and mirroring.
 
-```bash
-python tools/predict_seams.py --mesh-path data/objs/example.obj --model-weights runs/models/graphsage_paper14/best_model.pth --feature-bundle paper14 --threshold 0.5 --output-json outputs/predictions/example.json
-```
+Blender provides its own `bpy`, `bmesh`, and `mathutils`. The external Python environment runs the ML inference process.
 
-## Artifact Compatibility
+## Research artifacts and licensing
 
-The maintained CLI names are `graphsage`, `gatv2`, and `sparsemeshcnn`. Prediction requires `best_model.pth`, adjacent `config.json`, and an explicit `--threshold`.
-
-Prediction accepts these legacy artifact metadata shapes:
-
-- SparseMeshCNN configs with old model names `meshcnn_full`, `meshcnn`, or `sparse_meshcnn`; outputs still report `sparsemeshcnn`.
-- GraphSAGE configs with `aggr: mean`; new GraphSAGE training still defaults to LSTM aggregation.
-- GNN configs that stored hidden width as `hidden` or `hidden_size` instead of `hidden_dim`.
-- Checkpoints wrapped as `state_dict` or `model_state_dict`, plus current raw state dicts and `model_state`.
-
-These compatibility paths are for artifact loading only. New commands and docs should use the maintained names and metadata.
-
-Reevaluate saved GraphSAGE/GATv2 checkpoints:
-
-```bash
-python tools/evaluate_saved_models.py --runs-root runs/ablations/graphsage --splits-dir runs/ablations/graphsage/splits --gnn-dataset datasets/gnn_custom.pt
-```
-
-Notes:
-
-- Label source is `exact_obj`.
-- Split protocol is `family` only.
-- Canonical feature groups are `paper14` and `custom`.
-- `paper14` is the base bundle. `custom` means `paper14` plus at least one optional feature toggle.
-- `control14` is an ablation experiment name, not a third feature group.
-- SparseMeshCNN is the maintained model name in CLIs, configs, and outputs. `models/meshcnn_full/` is only the module path.
-
-See [preprocessing/README.md](preprocessing/README.md) and [models/README.md](models/README.md) for the maintained command surface.
+The checkout provides dataset manifests, family split JSON files, and an original synthetic example. A full replay of the reported metrics requires the matching datasets, checkpoints, run configuration, and frozen splits. Code licensing and redistribution terms for Autodesk source assets, derived data, and model weights remain subject to author confirmation.

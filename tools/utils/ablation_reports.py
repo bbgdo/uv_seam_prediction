@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import csv
-import json
 import statistics
 from pathlib import Path
 from typing import Any
@@ -14,6 +13,7 @@ from .ablation_specs import (
     experiment_feature_selection,
     is_meshcnn_model,
 )
+from .json_io import read_json, write_json
 
 
 METRIC_KEYS = ('f1', 'precision', 'recall', 'fpr', 'tpr', 'accuracy')
@@ -30,20 +30,8 @@ def _delta_columns(prefix: str) -> list[str]:
     return [f'delta_{prefix}_{metric}' for metric in DELTA_METRIC_KEYS]
 
 
-def _read_json(path: Path) -> dict[str, Any]:
-    with path.open(encoding='utf-8') as handle:
-        return json.load(handle)
-
-
-def _write_json(path: Path, payload: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open('w', encoding='utf-8') as handle:
-        json.dump(payload, handle, indent=2, sort_keys=True)
-        handle.write('\n')
-
-
 def collect_success_record(seed: int, run_dir: Path, split_json: Path) -> dict[str, Any]:
-    summary = _read_json(run_dir / 'summary.json')
+    summary = read_json(run_dir / 'summary.json')
     metrics_05 = summary.get('test_metrics_threshold_0_5', {})
     metrics_best = summary.get('test_metrics_best_validation_threshold', {})
 
@@ -188,9 +176,9 @@ def build_experiment_payload(
 
 def write_experiment_reports(experiment_dir: Path, payload: dict[str, Any]) -> None:
     experiment_dir.mkdir(parents=True, exist_ok=True)
-    _write_json(experiment_dir / 'summary.json', payload)
-    _write_json(experiment_dir / 'per_seed_summary.json', {'runs': payload['runs']})
-    _write_json(experiment_dir / 'aggregate_summary.json', payload['aggregates'])
+    write_json(experiment_dir / 'summary.json', payload, sort_keys=True)
+    write_json(experiment_dir / 'per_seed_summary.json', {'runs': payload['runs']}, sort_keys=True)
+    write_json(experiment_dir / 'aggregate_summary.json', payload['aggregates'], sort_keys=True)
 
     columns = [
         'seed',
@@ -221,7 +209,7 @@ def write_experiment_reports(experiment_dir: Path, payload: dict[str, Any]) -> N
 
 
 def write_delta_reports(path_prefix: Path, payload: dict[str, Any]) -> None:
-    _write_json(path_prefix.with_suffix('.json'), payload)
+    write_json(path_prefix.with_suffix('.json'), payload, sort_keys=True)
     columns = ['seed', *_delta_columns(VAL_BEST_PREFIX), *_delta_columns(THRESHOLD_05_PREFIX)]
     with path_prefix.with_suffix('.csv').open('w', newline='', encoding='utf-8') as handle:
         writer = csv.DictWriter(handle, fieldnames=columns)
@@ -249,7 +237,7 @@ def load_existing_suite_payloads(output_root: Path) -> dict[str, dict[str, Any]]
     payloads: dict[str, dict[str, Any]] = {}
     suite_path = output_root / 'suite_summary.json'
     if suite_path.exists():
-        suite_payload = _read_json(suite_path)
+        suite_payload = read_json(suite_path)
         existing = suite_payload.get('experiments', {})
         if isinstance(existing, dict):
             payloads.update(existing)
@@ -257,20 +245,21 @@ def load_existing_suite_payloads(output_root: Path) -> dict[str, dict[str, Any]]
     experiments_dir = output_root / 'experiments'
     if experiments_dir.exists():
         for summary_path in experiments_dir.glob('*/summary.json'):
-            payload = _read_json(summary_path)
+            payload = read_json(summary_path)
             name = payload.get('experiment') or summary_path.parent.name
             payloads[str(name)] = payload
     return payloads
 
 
 def write_suite_reports(output_root: Path, payloads: dict[str, dict[str, Any]]) -> None:
-    _write_json(
+    write_json(
         output_root / 'suite_summary.json',
         {
             'strategy': 'pairwise_feature_search',
             'experiments_per_architecture': len(payloads),
             'experiments': payloads,
         },
+        sort_keys=True,
     )
 
     if BASELINE_EXPERIMENT in payloads:
@@ -288,4 +277,4 @@ def write_suite_reports(output_root: Path, payloads: dict[str, dict[str, Any]]) 
                 output_root / 'experiments' / name / 'paired_delta_vs_control14',
                 delta,
             )
-        _write_json(output_root / 'paired_deltas_vs_control14.json', suite_deltas)
+        write_json(output_root / 'paired_deltas_vs_control14.json', suite_deltas, sort_keys=True)

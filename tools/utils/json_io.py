@@ -10,8 +10,8 @@ def read_json(path: Path) -> Any:
         return json.load(handle)
 
 
-def write_json(path: Path, payload: Any) -> None:
+def write_json(path: Path, payload: Any, *, sort_keys: bool = False) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open('w', encoding='utf-8') as handle:
-        json.dump(payload, handle, indent=2)
+        json.dump(payload, handle, indent=2, sort_keys=sort_keys)
         handle.write('\n')

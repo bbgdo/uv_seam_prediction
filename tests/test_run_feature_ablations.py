@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import unittest
@@ -34,7 +35,9 @@ from tools.run_feature_ablations import (
     validate_gnn_dataset_metadata,
     validate_meshcnn_dataset_metadata,
     validate_split_files,
+    write_suite_reports,
 )
+from tools.utils.json_io import write_json
 
 
 def _custom_data(feature_names: list[str] | None = None, endpoint_order: str = 'random') -> Data:
@@ -481,6 +484,35 @@ class FeatureAblationRunnerTests(unittest.TestCase):
         self.assertEqual(delta['val_best']['win_count_fpr'], 1)
         self.assertEqual(delta['val_best']['win_count_f1'], 1)
         self.assertIn('threshold_0_5_diagnostics', delta)
+
+    def test_suite_report_preserves_sorted_json_bytes(self):
+        payloads = {'ao': {'runs': [], 'dataset': 'caf\u00e9.pt'}}
+        expected = (
+            b'{\n'
+            b'  "experiments": {\n'
+            b'    "ao": {\n'
+            b'      "dataset": "caf\\u00e9.pt",\n'
+            b'      "runs": []\n'
+            b'    }\n'
+            b'  },\n'
+            b'  "experiments_per_architecture": 1,\n'
+            b'  "strategy": "pairwise_feature_search"\n'
+            b'}\n'
+        ).replace(b'\n', os.linesep.encode('ascii'))
+        with TemporaryDirectory() as tmp:
+            output_root = Path(tmp) / 'new' / 'suite'
+            write_suite_reports(output_root, payloads)
+
+            self.assertEqual((output_root / 'suite_summary.json').read_bytes(), expected)
+            self.assertEqual(load_existing_suite_payloads(output_root), payloads)
+
+    def test_shared_json_writer_preserves_insertion_order_by_default(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'report.json'
+            write_json(path, {'z': 1, 'a': 2})
+
+            expected = b'{\n  "z": 1,\n  "a": 2\n}\n'.replace(b'\n', os.linesep.encode('ascii'))
+            self.assertEqual(path.read_bytes(), expected)
 
     def test_existing_suite_payloads_are_loaded_from_experiment_summaries(self):
         with TemporaryDirectory() as tmp:

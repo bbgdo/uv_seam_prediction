@@ -34,13 +34,23 @@ def default_endpoint_order_for_selection(selection: ResolvedFeatureSet) -> str:
     return 'random' if selection.feature_group == 'paper14' else 'fixed'
 
 
+def _validated_endpoint_order(value: Any, field: str) -> str:
+    endpoint_order = normalize_metadata_name(value)
+    if endpoint_order not in ('fixed', 'random'):
+        raise PredictionError(
+            f"{field} must be a single 'fixed' or 'random' value, got {value!r}",
+            'FeatureMetadataMismatch',
+        )
+    return endpoint_order
+
+
 def resolved_endpoint_order_from_metadata(
     metadata: dict[str, Any],
     selection: ResolvedFeatureSet,
 ) -> str:
-    endpoint_order = normalize_metadata_name(metadata.get('endpoint_order'))
-    if endpoint_order in ('fixed', 'random'):
-        return endpoint_order
+    value = metadata.get('endpoint_order')
+    if value not in (None, ''):
+        return _validated_endpoint_order(value, 'metadata.endpoint_order')
     group = normalize_metadata_name(metadata.get('feature_group'))
     if group == 'custom':
         return 'fixed'
@@ -51,11 +61,32 @@ def endpoint_order_from_metadata_sources(
     config: dict[str, Any],
     selection: ResolvedFeatureSet,
 ) -> str:
-    for metadata in feature_metadata_sources(config):
-        endpoint_order = normalize_metadata_name(metadata.get('endpoint_order'))
-        if endpoint_order in ('fixed', 'random'):
-            return endpoint_order
-    return default_endpoint_order_for_selection(selection)
+    orders = {}
+    for source, metadata in zip(('config', 'config.feature_metadata'), feature_metadata_sources(config)):
+        value = metadata.get('endpoint_order')
+        if value not in (None, ''):
+            field = f'{source}.endpoint_order'
+            orders[field] = _validated_endpoint_order(value, field)
+
+    # The GNN summary stringifies feature names and flags. Read only its order metadata.
+    summary = config.get('dataset_metadata_summary')
+    if summary is not None:
+        if not isinstance(summary, dict):
+            raise PredictionError('config.dataset_metadata_summary must be a JSON object', 'FeatureMetadataMismatch')
+        missing = summary.get('endpoint_order_missing', 0)
+        if type(missing) is not int or missing != 0:
+            raise PredictionError(
+                f'config.dataset_metadata_summary.endpoint_order_missing must be zero for inference, got {missing!r}',
+                'FeatureMetadataMismatch',
+            )
+        if 'endpoint_order' in summary:
+            field = 'config.dataset_metadata_summary.endpoint_order'
+            orders[field] = _validated_endpoint_order(summary['endpoint_order'], field)
+
+    if len(set(orders.values())) > 1:
+        declarations = ', '.join(f'{field}={order!r}' for field, order in orders.items())
+        raise PredictionError(f'conflicting endpoint_order declarations: {declarations}', 'FeatureMetadataMismatch')
+    return next(iter(orders.values()), default_endpoint_order_for_selection(selection))
 
 
 def resolve_feature_bundle(
@@ -94,37 +125,38 @@ def resolve_feature_bundle(
 
 
 def infer_feature_bundle(config: dict[str, Any]) -> tuple[ResolvedFeatureSet, str, str]:
-    for metadata in feature_metadata_sources(config):
+    selection = _infer_feature_selection(feature_metadata_sources(config))
+    return selection, endpoint_order_from_metadata_sources(config, selection), 'auto'
+
+
+def _infer_feature_selection(sources: list[dict[str, Any]]) -> ResolvedFeatureSet:
+    for metadata in sources:
         group = normalize_metadata_name(metadata.get('feature_group'))
         flags = infer_feature_flags(metadata)
 
         if group == 'paper14':
-            selection = resolve_feature_selection('paper14')
-            return selection, resolved_endpoint_order_from_metadata(metadata, selection), 'auto'
+            return resolve_feature_selection('paper14')
         if group == 'custom':
             if not any(flags.values()):
                 raise PredictionError(
                     'feature metadata declares custom features but does not specify any optional custom feature flags',
                     'MissingFeatureMetadata',
                 )
-            selection = selection_from_feature_flags(flags)
-            return selection, resolved_endpoint_order_from_metadata(metadata, selection), 'auto'
+            return selection_from_feature_flags(flags)
 
-    for metadata in feature_metadata_sources(config):
+    for metadata in sources:
         feature_names = coerce_list(metadata.get('feature_names'))
         if feature_names:
             names = tuple(feature_names)
             if names == PAPER14_FEATURE_NAMES:
-                selection = resolve_feature_selection('paper14')
-                return selection, resolved_endpoint_order_from_metadata(metadata, selection), 'auto'
+                return resolve_feature_selection('paper14')
             flags = infer_feature_flags({'feature_names': feature_names})
             if not any(flags.values()):
                 raise PredictionError(
                     f'feature_names do not match paper14 and do not identify a supported custom feature set: {feature_names}',
                     'MissingFeatureMetadata',
                 )
-            selection = selection_from_feature_flags(flags)
-            return selection, resolved_endpoint_order_from_metadata(metadata, selection), 'auto'
+            return selection_from_feature_flags(flags)
 
     raise PredictionError(
         'feature bundle could not be inferred from config metadata; pass --feature-bundle explicitly',

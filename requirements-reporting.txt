@@ -1,0 +1,2 @@
+matplotlib==3.10.8
+tensorboard==2.20.0

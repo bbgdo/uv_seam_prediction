@@ -1,0 +1,41 @@
+name: CPU checks
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      OMP_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - name: Install CPU PyTorch
+        run: python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.10.0
+      - name: Install test dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Check dependencies
+        run: python -m pip check
+      - name: Run regression tests
+        run: python -m pytest -q -rs
+      - name: Build the synthetic GNN dataset
+        run: python preprocessing/build_gnn_dataset.py examples --feature-group paper14 --endpoint-order fixed --save --output runs/demo/gnn.pt
+      - name: Build the synthetic SparseMeshCNN dataset
+        run: python preprocessing/build_meshcnn_dataset.py examples --feature-group paper14 --endpoint-order fixed --output runs/demo/meshcnn.pt
+      - name: Verify both datasets were written
+        run: |
+          foreach ($name in 'gnn', 'meshcnn') {
+            if (-not (Test-Path "runs/demo/$name.pt" -PathType Leaf)) {
+              throw "Missing synthetic dataset for $name"
+            }
+          }

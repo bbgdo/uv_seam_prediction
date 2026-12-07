@@ -2,6 +2,7 @@
 *.pt
 *.pth
 *.obj
+!/examples/two_triangles.obj
 .idea/
 .claude/
 runs/

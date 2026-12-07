@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import numpy as np
 import torch
+from torch_geometric.data import Data
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE_PATH = ROOT / 'tools' / 'predict_seams.py'
@@ -18,6 +19,9 @@ predict_seams = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = predict_seams
 spec.loader.exec_module(predict_seams)
 
+from models.common.gnn_config import GNNTrainConfig  # noqa: E402
+from models.common.gnn_train_data import dataset_metadata_summary  # noqa: E402
+from models.common.gnn_train_runtime import logger_config  # noqa: E402
 from preprocessing.build_gnn_dataset import build_dual_edge_index_from_unique_edges  # noqa: E402
 from preprocessing.obj_parser import parse_obj_text  # noqa: E402
 from preprocessing.topology import WeldConfig, build_topology  # noqa: E402
@@ -147,6 +151,83 @@ class PredictSeamsTests(unittest.TestCase):
 
         with self.assertRaisesRegex(predict_seams.PredictionError, 'requires at least one'):
             predict_seams.resolve_feature_bundle(_args('custom'), {})
+
+    def test_gnn_logged_endpoint_order_round_trips_through_prediction(self):
+        paper14 = predict_seams.resolve_feature_selection('paper14')
+        for order in ('fixed', 'random'):
+            graph = Data(
+                x=torch.zeros(1, paper14.feature_count),
+                feature_names=list(paper14.feature_names),
+                feature_flags=paper14.feature_flags.as_dict(),
+                endpoint_order=order,
+            )
+            payload = logger_config(
+                Namespace(
+                    dataset='example.pt', feature_group='paper14', resolution_tag='all',
+                    split_json_in=None, split_json_out=None,
+                ),
+                GNNTrainConfig(in_dim=paper14.feature_count),
+                'DualGraphSAGE', torch.tensor(1.0), {}, dataset_metadata_summary([graph]), 1, 33, (1, 0, 0),
+            )
+            config = json.loads(json.dumps(payload))
+            for bundle in ('auto', 'paper14'):
+                with self.subTest(order=order, bundle=bundle):
+                    selection, endpoint_order, _ = predict_seams.resolve_feature_bundle(_args(bundle), config)
+                    self.assertEqual(selection.feature_names, paper14.feature_names)
+                    self.assertEqual(endpoint_order, order)
+
+    def test_endpoint_order_is_resolved_independently_of_feature_schema(self):
+        cases = (
+            ({'feature_metadata': {'feature_group': 'paper14'}, 'endpoint_order': 'FIXED'}, 'fixed'),
+            ({'feature_group': 'paper14', 'feature_metadata': {'endpoint_order': 'fixed'}}, 'fixed'),
+            ({'feature_metadata': {'feature_group': 'paper14', 'endpoint_order': 'fixed'}}, 'fixed'),
+            ({'feature_group': 'paper14', 'endpoint_order': None, 'feature_metadata': {'endpoint_order': ''}}, 'random'),
+            ({'feature_group': 'paper14', 'dataset_metadata_summary': {'graph_count': 5}}, 'random'),
+            ({'feature_group': 'paper14', 'endpoint_order': 'fixed',
+              'dataset_metadata_summary': {'endpoint_order': 'fixed'}}, 'fixed'),
+        )
+        for config, expected in cases:
+            with self.subTest(config=config):
+                selection, endpoint_order, _ = predict_seams.infer_feature_bundle(config)
+                self.assertEqual(selection.feature_count, 14)
+                self.assertEqual(endpoint_order, expected)
+
+    def test_custom_gnn_config_uses_order_without_parsing_summary_features(self):
+        config = {
+            'feature_group': 'custom',
+            'feature_flags': {'ao': True},
+            'dataset_metadata_summary': {
+                'endpoint_order': 'random',
+                'feature_names': "['pos_x_i', 'ao_i']",
+                'feature_flags': "{'ao': True}",
+            },
+        }
+        for args in (_args('auto'), _args('custom', enable_ao=True)):
+            with self.subTest(bundle=args.feature_bundle):
+                selection, endpoint_order, _ = predict_seams.resolve_feature_bundle(args, config)
+                self.assertTrue(selection.feature_flags.ao)
+                self.assertEqual(endpoint_order, 'random')
+
+    def test_invalid_or_ambiguous_endpoint_order_is_rejected(self):
+        cases = (
+            ({'endpoint_order': 'unsupported'}, r'config\.endpoint_order'),
+            ({'feature_metadata': {'endpoint_order': False}}, r'feature_metadata\.endpoint_order'),
+            ({'dataset_metadata_summary': 'fixed'}, r'dataset_metadata_summary.*JSON object'),
+            ({'dataset_metadata_summary': {'endpoint_order': None}}, r'dataset_metadata_summary\.endpoint_order'),
+            ({'dataset_metadata_summary': {'endpoint_order': ['fixed', 'random']}}, r'endpoint_order.*fixed.*random'),
+            ({'dataset_metadata_summary': {'endpoint_order': 'fixed', 'endpoint_order_missing': 1}},
+             'endpoint_order_missing'),
+            ({'dataset_metadata_summary': {'endpoint_order_missing': False}}, 'endpoint_order_missing'),
+            ({'endpoint_order': 'random', 'dataset_metadata_summary': {'endpoint_order': 'fixed'}},
+             r'conflicting endpoint_order.*config\.endpoint_order.*dataset_metadata_summary\.endpoint_order'),
+        )
+        for metadata, message in cases:
+            for bundle in ('auto', 'paper14'):
+                config = {'feature_group': 'paper14', **metadata}
+                with self.subTest(config=config, bundle=bundle):
+                    with self.assertRaisesRegex(predict_seams.PredictionError, message) as error:
+                        predict_seams.resolve_feature_bundle(_args(bundle), config)
+                    self.assertEqual(error.exception.error_type, 'FeatureMetadataMismatch')
 
     def test_canonical_edge_order_mismatch_raises(self):
         topology = _square_topology()
