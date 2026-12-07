@@ -38,47 +38,18 @@ def build_train_command(
     if model not in ABLATION_MODELS:
         choices = ', '.join(ABLATION_MODELS)
         raise ValueError(f"unsupported ablation model {model!r}; choose one of: {choices}")
+    training_options = ['--epochs', str(epochs), '--patience', str(patience)]
+    split_options = ['--seed', str(seed), '--split-json-in', str(split_json)]
+    resolution_options = ['--resolution-tag', resolution_tag]
     if is_meshcnn_model(model):
         if not meshcnn_dataset:
             raise ValueError(f'{spec.name} requires a MeshCNN dataset')
-        command = [
-            sys.executable,
-            str(TRAINING_SCRIPT),
-            '--model',
-            model,
-            '--dataset',
-            meshcnn_dataset,
-            '--run-dir',
-            str(run_dir),
-            '--epochs',
-            str(epochs),
-            '--patience',
-            str(patience),
-            '--seed',
-            str(seed),
-            '--split-json-in',
-            str(split_json),
-            '--resolution-tag',
-            resolution_tag,
-            '--feature-group',
-            spec.feature_group,
-        ]
-        if spec.enable_ao:
-            command.append('--enable-ao')
-        if spec.enable_dihedral:
-            command.append('--enable-dihedral')
-        if spec.enable_symmetry:
-            command.append('--enable-symmetry')
-        if spec.enable_density:
-            command.append('--enable-density')
-        if spec.enable_thickness_sdf:
-            command.append('--enable-thickness-sdf')
-        if mean_debug:
-            command.append('--mean_debug')
-        return command
-
-    if not dataset:
-        raise ValueError(f'{spec.name} requires a dataset')
+        dataset = meshcnn_dataset
+        options = training_options + split_options + resolution_options
+    else:
+        if not dataset:
+            raise ValueError(f'{spec.name} requires a dataset')
+        options = resolution_options + split_options + training_options
 
     command = [
         sys.executable,
@@ -89,16 +60,7 @@ def build_train_command(
         dataset,
         '--run-dir',
         str(run_dir),
-        '--resolution-tag',
-        resolution_tag,
-        '--seed',
-        str(seed),
-        '--split-json-in',
-        str(split_json),
-        '--epochs',
-        str(epochs),
-        '--patience',
-        str(patience),
+        *options,
         '--feature-group',
         spec.feature_group,
     ]
@@ -113,7 +75,7 @@ def build_train_command(
     if spec.enable_thickness_sdf:
         command.append('--enable-thickness-sdf')
     if mean_debug:
-        command.append('--mean_debug')
+        command.append('--graphsage-mean')
     return command
 
 

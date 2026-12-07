@@ -142,7 +142,12 @@ def build_parser(
     parser.add_argument('--enable-symmetry', action='store_true')
     parser.add_argument('--enable-density', action='store_true')
     parser.add_argument('--enable-thickness-sdf', action='store_true')
-    parser.add_argument('--mean_debug', action='store_true')
+    parser.add_argument(
+        '--graphsage-mean', '--mean_debug',
+        dest='mean_debug',
+        action='store_true',
+        help='use mean aggregation for GraphSAGE (default: LSTM)',
+    )
 
     if include_gnn_options:
         parser.add_argument('--num-layers', type=int, default=None)

@@ -20,7 +20,7 @@ python -m pip check
 
 For regression tests, install `requirements-dev.txt` and run `python -m pytest -q -rs`. The suite reports CUDA-specific skips on a CPU host. For optional training plots and SparseMeshCNN TensorBoard logging, install `requirements-reporting.txt`.
 
-For CUDA, install the PyTorch 2.10.0 build that matches your platform before installing the core requirements. The previous CUDA 12.6 dependency snapshot is kept for reference. [Legacy dependency snapshot](requirements-legacy-cu126.txt)
+For CUDA, install the PyTorch 2.10.0 build that matches your platform before installing the core requirements. To recover the former CUDA 12.6 snapshot from Git history, run `git archive -o cuda126-requirements.zip 641e85f937ee95106e8bae7aa482e22d29ce4333 requirements.txt`.
 
 ## Try both dataset builders
 

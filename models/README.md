@@ -15,13 +15,13 @@ The commands below show how to pass these phase settings. An exact replay requir
 
 ## Component analysis
 
-Use a model-specific full-feature dataset. The runner selects the features for each case and appends the architecture to the output root. The GraphSAGE example selects mean aggregation with `--mean_debug`.
+Use a model-specific full-feature dataset. The runner selects the features for each case and appends the architecture to the output root. For GraphSAGE, `--graphsage-mean` selects mean aggregation in both training and ablations. Existing commands can also use `--mean_debug`.
 
 ```sh
-python tools/run_feature_ablations.py --model graphsage --gnn-dataset datasets/gnn_custom.pt --epochs 60 --patience 15 --seeds 11 22 33 --mean_debug --splits-dir frozen_splits --output-root runs/component
+python tools/run_feature_ablations.py --model graphsage --gnn-dataset datasets/gnn_custom.pt --epochs 60 --patience 15 --seeds 11 22 33 --graphsage-mean --splits-dir frozen_splits --output-root runs/component
 ```
 
-For GATv2, use `--model gatv2` and omit `--mean_debug`. For SparseMeshCNN use `--model sparsemeshcnn` and `--meshcnn-dataset datasets/meshcnn_custom.pt` in place of the GNN dataset argument. Use `--generate-splits` when creating splits for a new experiment.
+For GATv2, use `--model gatv2` and omit `--graphsage-mean`. For SparseMeshCNN use `--model sparsemeshcnn` and `--meshcnn-dataset datasets/meshcnn_custom.pt` in place of the GNN dataset argument. Use `--generate-splits` when creating splits for a new experiment.
 
 ## Final comparison
 

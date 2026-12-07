@@ -1,6 +1,7 @@
 # Select the PyTorch build for your device first. See README.md.
 torch==2.10.0
 torch-geometric==2.7.0
+embreex==2.17.7.post7
 networkx==3.6.1
 numpy==1.26.4
 rtree==1.4.1

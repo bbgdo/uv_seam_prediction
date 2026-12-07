@@ -13,7 +13,7 @@ python preprocessing/build_gnn_dataset.py data/objs --feature-group custom --ena
 python preprocessing/build_meshcnn_dataset.py data/objs --feature-group custom --enable-ao --enable-dihedral --enable-symmetry --enable-density --enable-thickness-sdf --endpoint-order fixed --output datasets/meshcnn_custom.pt
 ```
 
-Ambient occlusion and thickness use a mesh ray intersector. The core environment includes `rtree` for Trimesh's triangle backend. The feature code also probes the optional Embree backend when available. Record the backend with experiment artifacts.
+Ambient occlusion and thickness use mesh ray casting. The standard environment pins `embreex` for Trimesh's preferred Embree backend and includes `rtree` for the triangle fallback. The backends can produce different thickness values. Use the same backend for dataset generation and inference, and record it with experiment artifacts.
 
 ## Autodesk Character Generator FBX
 

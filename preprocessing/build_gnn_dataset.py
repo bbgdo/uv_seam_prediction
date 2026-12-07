@@ -15,7 +15,12 @@ except ModuleNotFoundError:
 
 ensure_repo_root_on_path()
 
-from preprocessing.canonical_mesh import build_feature_mesh_from_topology, resolve_endpoint_order  # noqa: E402
+from preprocessing.canonical_mesh import (  # noqa: E402
+    build_feature_mesh_from_topology,
+    resolve_endpoint_order,
+    validate_exact_edge_order,
+    validated_edge_feature_names,
+)
 from preprocessing.compute_features import ENDPOINT_ORDERS, compute_edge_features_for_selection  # noqa: E402
 from preprocessing.feature_registry import FEATURE_GROUP_NAMES, ResolvedFeatureSet, resolve_feature_selection  # noqa: E402
 from preprocessing.label_sources import EXACT_OBJ_LABEL_SOURCE  # noqa: E402
@@ -55,7 +60,7 @@ def _build_graph_data(
     feature_selection: ResolvedFeatureSet,
     endpoint_order: str,
 ) -> Data:
-    feature_names = _feature_names_for_edge_features(feature_selection, edge_features, file_path)
+    feature_names = validated_edge_feature_names(feature_selection, edge_features, file_path)
     vert_nrms = np.asarray(mesh.vertex_normals, dtype=np.float32)
     x = torch.from_numpy(np.concatenate([vertices, vert_nrms], axis=1))
 
@@ -120,24 +125,6 @@ def _mesh_summary(data: Data) -> dict:
         'boundary_edges': boundary_edges,
         'feature_dim': _saved_graph_feature_dim(data),
     }
-
-
-def _feature_names_for_edge_features(
-    feature_selection: ResolvedFeatureSet,
-    edge_features: np.ndarray,
-    file_path: Path,
-) -> list[str]:
-    if edge_features.ndim != 2:
-        raise ValueError(f'{file_path.name}: edge_features must be rank-2, got shape {edge_features.shape}')
-
-    feature_names = list(feature_selection.feature_names)
-    feature_dim = int(edge_features.shape[1])
-    if len(feature_names) != feature_dim:
-        raise ValueError(
-            f'{file_path.name}: resolved feature_names length {len(feature_names)} does not match '
-            f'computed edge feature dim {feature_dim}; feature_names={feature_names}'
-        )
-    return feature_names
 
 
 def _saved_graph_feature_dim(data: Data) -> int:
@@ -291,26 +278,6 @@ def write_dataset_manifest(dataset: list[Data], dataset_path: Path) -> Path:
     return manifest_path
 
 
-def _assert_exact_edge_order(unique_edges: np.ndarray, canonical_edges: tuple, file_path: Path) -> None:
-    expected_edges = np.asarray(canonical_edges, dtype=np.int64).reshape((-1, 2))
-    if np.array_equal(unique_edges, expected_edges):
-        return
-
-    detail = ''
-    if unique_edges.shape == expected_edges.shape:
-        mismatch_rows = np.flatnonzero(np.any(unique_edges != expected_edges, axis=1))
-        if len(mismatch_rows) > 0:
-            idx = int(mismatch_rows[0])
-            detail = f'; first mismatch at {idx}: features={tuple(unique_edges[idx])}, topology={tuple(expected_edges[idx])}'
-    else:
-        detail = f'; features shape={unique_edges.shape}, topology shape={expected_edges.shape}'
-
-    raise ValueError(
-        f'{EXACT_OBJ_LABEL_SOURCE} edge order mismatch for {file_path.name}: '
-        f'feature_edges={len(unique_edges)}, topology_edges={len(expected_edges)}{detail}'
-    )
-
-
 def _process_mesh_exact_obj(
     file_path: Path,
     feature_selection: ResolvedFeatureSet,
@@ -333,7 +300,7 @@ def _process_mesh_exact_obj(
         endpoint_order=endpoint_order,
         rng_seed=endpoint_seed,
     )
-    _assert_exact_edge_order(unique_edges, topology.canonical_edges, file_path)
+    validate_exact_edge_order(unique_edges, topology.canonical_edges, file_path)
 
     labels = np.array(
         [1.0 if seam_truth.seam_map[(int(e[0]), int(e[1]))] else 0.0 for e in unique_edges],

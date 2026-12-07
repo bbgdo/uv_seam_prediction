@@ -14,14 +14,18 @@ class RunTrainingTests(unittest.TestCase):
         self.assertEqual(args.dataset, 'dataset_dual.pt')
         self.assertEqual(args.feature_group, None)
         self.assertFalse(args.mean_debug)
+        self.assertEqual(build_runtime_config(args).aggr, 'lstm')
         self.assertTrue(args.run_dir.startswith('runs/dual_graphsage_'))
 
-    def test_mean_debug_switches_only_graphsage_to_mean_aggregation(self):
-        graphsage_args = run_training.parse_args(['--model', 'graphsage', '--epochs', '1', '--mean_debug'])
-        gatv2_args = run_training.parse_args(['--model', 'gatv2', '--epochs', '1', '--mean_debug'])
+    def test_mean_options_switch_only_graphsage_to_mean_aggregation(self):
+        for option in ('--mean_debug', '--graphsage-mean'):
+            with self.subTest(option=option):
+                graphsage_args = run_training.parse_args(['--model', 'graphsage', '--epochs', '1', option])
+                gatv2_args = run_training.parse_args(['--model', 'gatv2', '--epochs', '1', option])
 
-        self.assertEqual(build_runtime_config(graphsage_args).aggr, 'mean')
-        self.assertEqual(build_runtime_config(gatv2_args).aggr, 'lstm')
+                self.assertTrue(graphsage_args.mean_debug)
+                self.assertEqual(build_runtime_config(graphsage_args).aggr, 'mean')
+                self.assertEqual(build_runtime_config(gatv2_args).aggr, 'lstm')
 
     def test_parse_gatv2_defaults(self):
         args = run_training.parse_args(['--model', 'gatv2', '--epochs', '1'])

@@ -44,19 +44,6 @@ def _validated_endpoint_order(value: Any, field: str) -> str:
     return endpoint_order
 
 
-def resolved_endpoint_order_from_metadata(
-    metadata: dict[str, Any],
-    selection: ResolvedFeatureSet,
-) -> str:
-    value = metadata.get('endpoint_order')
-    if value not in (None, ''):
-        return _validated_endpoint_order(value, 'metadata.endpoint_order')
-    group = normalize_metadata_name(metadata.get('feature_group'))
-    if group == 'custom':
-        return 'fixed'
-    return default_endpoint_order_for_selection(selection)
-
-
 def endpoint_order_from_metadata_sources(
     config: dict[str, Any],
     selection: ResolvedFeatureSet,

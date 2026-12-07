@@ -51,16 +51,16 @@ def normalize_cli_model_type(value: str) -> str:
 
 
 def normalize_model_name(value: Any) -> str | None:
-    if value in (None, ''):
+    normalized = normalize_metadata_name(value)
+    if normalized is None:
         return None
-    normalized = str(value).strip().lower().replace('-', '_').replace(' ', '_')
     return MODEL_NAME_ALIASES.get(normalized)
 
 
 def normalize_artifact_model_name(value: Any) -> str | None:
-    if value in (None, ''):
+    normalized = normalize_metadata_name(value)
+    if normalized is None:
         return None
-    normalized = str(value).strip().lower().replace('-', '_').replace(' ', '_')
     return MODEL_NAME_ALIASES.get(normalized) or LEGACY_ARTIFACT_MODEL_NAME_ALIASES.get(normalized)
 
 

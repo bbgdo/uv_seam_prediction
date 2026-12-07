@@ -16,7 +16,12 @@ except ModuleNotFoundError:
 ensure_repo_root_on_path()
 
 from models.meshcnn_full.mesh import SPARSE_MESHCNN_SAMPLE_FORMAT, MeshCNNSample, build_mesh_adjacency  # noqa: E402
-from preprocessing.canonical_mesh import build_feature_mesh_from_topology, resolve_endpoint_order  # noqa: E402
+from preprocessing.canonical_mesh import (  # noqa: E402
+    build_feature_mesh_from_topology,
+    resolve_endpoint_order,
+    validate_exact_edge_order,
+    validated_edge_feature_names,
+)
 from preprocessing.compute_features import ENDPOINT_ORDERS, compute_edge_features_for_selection  # noqa: E402
 from preprocessing.feature_registry import FEATURE_GROUP_NAMES, ResolvedFeatureSet, resolve_feature_selection  # noqa: E402
 from preprocessing.label_sources import EXACT_OBJ_LABEL_SOURCE  # noqa: E402
@@ -30,39 +35,6 @@ DEFAULT_OUTPUT = 'dataset_sparsemeshcnn_paper14.pt'
 
 def manifest_path_for_dataset(dataset_path: Path) -> Path:
     return dataset_path.with_name(f'{dataset_path.stem}_manifest.json')
-
-
-def _assert_exact_edge_order(unique_edges: np.ndarray, canonical_edges: tuple, file_path: Path) -> None:
-    expected = np.asarray(canonical_edges, dtype=np.int64).reshape((-1, 2))
-    if np.array_equal(unique_edges, expected):
-        return
-    detail = ''
-    if unique_edges.shape == expected.shape:
-        mismatch = np.flatnonzero(np.any(unique_edges != expected, axis=1))
-        if len(mismatch):
-            idx = int(mismatch[0])
-            detail = f'; first mismatch at {idx}: features={tuple(unique_edges[idx])}, topology={tuple(expected[idx])}'
-    else:
-        detail = f'; features shape={unique_edges.shape}, topology shape={expected.shape}'
-    raise ValueError(f'exact edge order mismatch for {file_path.name}{detail}')
-
-
-def _feature_names_for_edge_features(
-    feature_selection: ResolvedFeatureSet,
-    edge_features: np.ndarray,
-    file_path: Path,
-) -> list[str]:
-    if edge_features.ndim != 2:
-        raise ValueError(f'{file_path.name}: edge_features must be rank-2, got shape {edge_features.shape}')
-
-    feature_names = list(feature_selection.feature_names)
-    feature_dim = int(edge_features.shape[1])
-    if len(feature_names) != feature_dim:
-        raise ValueError(
-            f'{file_path.name}: resolved feature_names length {len(feature_names)} does not match '
-            f'computed edge feature dim {feature_dim}; feature_names={feature_names}'
-        )
-    return feature_names
 
 
 def validate_saved_meshcnn_feature_metadata(samples: list[MeshCNNSample]) -> None:
@@ -110,8 +82,8 @@ def build_meshcnn_sample(
         endpoint_order=endpoint_order,
         rng_seed=endpoint_seed,
     )
-    feature_names = _feature_names_for_edge_features(feature_selection, edge_features, file_path)
-    _assert_exact_edge_order(unique_edges, topology.canonical_edges, file_path)
+    feature_names = validated_edge_feature_names(feature_selection, edge_features, file_path)
+    validate_exact_edge_order(unique_edges, topology.canonical_edges, file_path)
 
     faces = np.asarray(feature_mesh.faces, dtype=np.int64)
     unique_edges, edge_to_faces, face_to_edges, edge_neighbors, boundary_mask = build_mesh_adjacency(

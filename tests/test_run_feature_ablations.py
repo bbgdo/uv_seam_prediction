@@ -13,6 +13,7 @@ from torch_geometric.data import Data
 
 from models.meshcnn_full.mesh import MeshCNNSample
 from preprocessing.feature_registry import PAPER14_FEATURE_NAMES, resolve_feature_selection
+from tools import run_training
 from tools.run_feature_ablations import (
     ALL_COMBINATORIAL_SUITE,
     ALL_EXPERIMENT_SPECS,
@@ -566,15 +567,19 @@ class FeatureAblationRunnerTests(unittest.TestCase):
             model='gatv2',
         )
 
-        self.assertEqual(custom_command[0], sys.executable)
-        self.assertIn(str(Path('tools') / 'run_training.py'), custom_command)
-        self.assertIn('--split-json-in', custom_command)
-        self.assertNotIn('--split-json-out', custom_command)
-        self.assertIn('--enable-ao', custom_command)
-        self.assertIn('--enable-dihedral', custom_command)
-        self.assertNotIn('--enable-symmetry', custom_command)
-        self.assertNotIn('--preset', custom_command)
-        self.assertNotIn('--pos-weight', custom_command)
+        self.assertEqual(custom_command, [
+            sys.executable, str(Path('tools') / 'run_training.py'),
+            '--model', 'graphsage',
+            '--dataset', 'custom.pt',
+            '--run-dir', str(Path('runs') / 'full'),
+            '--resolution-tag', 'all',
+            '--seed', '7',
+            '--split-json-in', str(Path('splits') / 'seed_7.json'),
+            '--epochs', '3',
+            '--patience', '15',
+            '--feature-group', 'custom',
+            '--enable-ao', '--enable-dihedral',
+        ])
 
         self.assertEqual(gatv2_command[gatv2_command.index('--model') + 1], 'gatv2')
         self.assertNotIn('--preset', gatv2_command)
@@ -586,18 +591,20 @@ class FeatureAblationRunnerTests(unittest.TestCase):
         self.assertNotIn('--enable-ao', sdf_command)
         self.assertNotIn('--pos-weight', sdf_command)
 
-        debug_command = build_train_command(
-            spec=EXPERIMENT_SPECS['control14'],
-            dataset='custom.pt',
-            run_dir=Path('runs') / 'debug',
-            split_json=Path('splits') / 'seed_7.json',
-            seed=7,
-            resolution_tag='all',
-            epochs=3,
-            patience=15,
-            mean_debug=True,
-        )
-        self.assertIn('--mean_debug', debug_command)
+    def test_mean_options_forward_canonical_flag_to_training(self):
+        with TemporaryDirectory() as tmp:
+            for option in ('--mean_debug', '--graphsage-mean'):
+                with self.subTest(option=option):
+                    args = parse_args(['--gnn-dataset', 'custom.pt', '--output-root', tmp, option])
+                    self.assertTrue(args.mean_debug)
+                    runner = mock.Mock()
+                    with mock.patch('tools.utils.ablation_runner.collect_success_record'):
+                        run_experiment(args=args, spec=EXPERIMENT_SPECS['control14'], runner=runner)
+
+                    runner.assert_called_once()
+                    command = runner.call_args.args[0]
+                    self.assertEqual(command[-1], '--graphsage-mean')
+                    self.assertTrue(run_training.parse_args(command[2:]).mean_debug)
 
     def test_meshcnn_subprocess_command_construction(self):
         command = build_train_command(
@@ -613,21 +620,19 @@ class FeatureAblationRunnerTests(unittest.TestCase):
             model='sparsemeshcnn',
         )
 
-        self.assertEqual(command[0], sys.executable)
-        self.assertIn(str(Path('tools') / 'run_training.py'), command)
-        for flag in ('--dataset', '--run-dir', '--epochs', '--seed', '--split-json-in'):
-            self.assertIn(flag, command)
-        self.assertNotIn('--group-mode', command)
-        self.assertEqual(command[command.index('--dataset') + 1], 'meshcnn_superset.pt')
-        self.assertEqual(command[command.index('--model') + 1], 'sparsemeshcnn')
-        self.assertEqual(command[command.index('--feature-group') + 1], 'custom')
-        self.assertIn('--enable-ao', command)
-        self.assertIn('--enable-thickness-sdf', command)
-        self.assertNotIn('--enable-dihedral', command)
-        self.assertNotIn('--enable-symmetry', command)
-        self.assertNotIn('--enable-density', command)
-        for forbidden in ('--preset', '--pos-weight'):
-            self.assertNotIn(forbidden, command)
+        self.assertEqual(command, [
+            sys.executable, str(Path('tools') / 'run_training.py'),
+            '--model', 'sparsemeshcnn',
+            '--dataset', 'meshcnn_superset.pt',
+            '--run-dir', str(Path('out') / 'sparsemeshcnn' / 'experiments' / 'ao_sdf' / 'seed_7'),
+            '--epochs', '3',
+            '--patience', '15',
+            '--seed', '7',
+            '--split-json-in', str(Path('splits') / 'seed_7.json'),
+            '--resolution-tag', 'all',
+            '--feature-group', 'custom',
+            '--enable-ao', '--enable-thickness-sdf',
+        ])
 
     def test_run_experiment_reuses_existing_split_jsons(self):
         with TemporaryDirectory() as tmp:
