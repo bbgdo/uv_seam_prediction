@@ -71,4 +71,6 @@ The tests use synthetic fixtures and run without the research assets. CUDA-speci
 
 ## Research artifacts
 
-The repository includes dataset manifests, a frozen family split, and the synthetic example. A replay of the reported experiments requires the matching feature tensors, checkpoint and run configuration where applicable, and original splits. See the [experiment protocol and reproducibility notes](models/README.md#research-protocol). Citation details, code licensing, and redistribution terms for research assets and weights are pending confirmation.
+This release includes training and evaluation code, dataset manifests, family splits, and a synthetic example that demonstrates preprocessing. The feature ablations used seeds [11](datasets/splits/seed_11.json), [22](datasets/splits/seed_22.json), and [33](datasets/splits/seed_33.json). The final comparison used only seed 33.
+
+The character meshes were generated using Autodesk Character Generator under educational access. This release excludes the original meshes, derived training tensors, and trained checkpoints. Reproducing the reported metrics requires the original research assets and run settings. See the [experiment protocol](models/README.md#research-protocol). Questions about the protocol and metadata are welcome through [GitHub Issues](https://github.com/bbgdo/uv_seam_prediction/issues).

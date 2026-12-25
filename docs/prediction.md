@@ -21,7 +21,7 @@ Prediction writes JSON containing model settings, topology counts, and the selec
 
 ## Install the Blender add-on
 
-**ML Seams** declares Blender 4.0 as its minimum. The external Python process uses the [runtime environment](../README.md#install). Blender supplies its own Python API. The headless integration was exercised on Blender 4.5.8 LTS. Interactive installation and use remain unverified.
+This guide targets Blender 4.5 LTS. **ML Seams** declares Blender 4.0 as its minimum. The external Python process uses the [runtime environment](../README.md#install). Blender supplies its own Python API. The headless integration was exercised on Blender 4.5.8 LTS. Interactive installation and use remain unverified.
 
 The add-on writes object-local vertex coordinates without applying object transforms. The [batch converters](../preprocessing/README.md#optional-blender-conversion) use Blender's OBJ exporter with −Z forward and Y up. Match the training export convention when comparing coordinate-dependent features or scores.
 
@@ -31,7 +31,7 @@ Package the [add-on source](../blender_addon/uv_seam_predictor/) from the reposi
 python -m zipfile -c uv_seam_predictor.zip blender_addon/uv_seam_predictor
 ```
 
-1. In Blender, open **Edit > Preferences > Add-ons**. Choose **Install from Disk** from the menu, select the ZIP, and enable **ML Seams**. [Blender installation manual](https://docs.blender.org/manual/en/4.5/editors/preferences/extensions.html)
+1. In Blender, open **Edit > Preferences > Add-ons**. Choose **Install from Disk** from the menu, select the ZIP, and enable **ML Seams**. [Blender installation manual](https://docs.blender.org/manual/en/4.5/editors/preferences/addons.html)
 2. Open the add-on preferences. Set **Python Executable** to the interpreter in your project environment, such as `.venv/Scripts/python.exe` on Windows or `.venv/bin/python` on POSIX. Set **Prediction Script** to `tools/predict_seams.py` in this checkout.
 3. Select a mesh and disable its viewport modifiers. Open **3D View > Sidebar > Auto Seams**, choose **Model Weights Path**, and keep the matching `config.json` in the same directory.
 4. Run **Predict Seams**. The add-on triangulates a temporary copy, then maps the predicted seams to the editable mesh's original edges. It skips triangulation-only diagonals. Leave the mesh topology unchanged while inference runs.

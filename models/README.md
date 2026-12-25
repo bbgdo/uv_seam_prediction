@@ -66,4 +66,8 @@ Ablation reports include per-seed and aggregate JSON and CSV data, with paired d
 
 The experiments used fixed endpoint order and family-based splits. The final SparseMeshCNN `control14` run resumed at epoch 121 without optimizer or scheduler state. Its `custom5` run stopped at epoch 179.
 
-The repository includes [GNN](../datasets/600_dual_gnn_manifest.json) and [SparseMeshCNN](../datasets/600_meshcnn_manifest.json) manifest inventories and the [frozen seed 33 split](../datasets/splits/seed_33.json). To replay the final protocol, use the frozen split with the matching dataset and run-specific settings. For the full component analysis, supply the original splits for seeds 11 and 22 as well. The commands above illustrate the interface on your own data. An independent replay of the reported results requires the original feature tensors or a verified reconstruction, archived run configurations and checkpoints, and the matching environment.
+The [GNN](../datasets/600_dual_gnn_manifest.json) and [SparseMeshCNN](../datasets/600_meshcnn_manifest.json) manifests each list 626 meshes from the same 116 families. Each frozen split assigns 89 families to training, 16 to validation, and 11 to testing.
+
+For the component analysis, the frozen splits are [seed 11](../datasets/splits/seed_11.json), [seed 22](../datasets/splits/seed_22.json), and [seed 33](../datasets/splits/seed_33.json). The final comparison used only seed 33. With matching data, pass `--splits-dir datasets/splits` to the ablation runner and omit `--generate-splits`. For a single final run, use `--seed 33 --split-json-in datasets/splits/seed_33.json`.
+
+The commands above illustrate new runs. Matching family assignments alone cannot verify historical results. Reproducing the reported metrics also requires the original feature tensors, run configurations, checkpoints, and environment.
