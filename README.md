@@ -69,11 +69,31 @@ The tests use synthetic fixtures and run without the research assets. CUDA-speci
 | [`blender_addon/`](blender_addon/) | Blender add-on and interactive seam correction |
 | [`examples/`](examples/) and [`tests/`](tests/) | Synthetic input and regression coverage |
 
-## Research artifacts
+## Research artifacts and data availability
 
-This release includes training and evaluation code, dataset manifests, family splits, and a synthetic example that demonstrates preprocessing. The feature ablations used seeds [11](datasets/splits/seed_11.json), [22](datasets/splits/seed_22.json), and [33](datasets/splits/seed_33.json). The final comparison used only seed 33.
+The repository includes the implementation, dataset manifests,
+original family-based splits, and a synthetic example.
 
-The character meshes were generated using Autodesk Character Generator under educational access. This release excludes the original meshes, derived training tensors, and trained checkpoints. Reproducing the reported metrics requires the original research assets and run settings. See the [experiment protocol](models/README.md#research-protocol). Questions about the protocol and metadata are welcome through [GitHub Issues](https://github.com/bbgdo/uv_seam_prediction/issues).
+The experimental dataset consists of 626 meshes from 116
+character families generated using Autodesk Character Generator
+under an educational license.
+
+The original OBJ meshes are available from the corresponding
+author upon reasonable request for noncommercial academic
+research and verification, subject to the applicable Autodesk
+educational-use restrictions.
+
+The preprocessing tools provided in this repository can be
+used to construct the training datasets from the source meshes.
+Precomputed training tensors and trained model checkpoints
+are not included in this release.
+
+The software licenses in this repository do not extend to
+the Autodesk-generated character assets.
+
+The feature ablations used seeds [11](datasets/splits/seed_11.json), [22](datasets/splits/seed_22.json), and [33](datasets/splits/seed_33.json). The final comparison used only seed 33.
+
+Reproducing the reported metrics requires the original research assets and run settings. See the [experiment protocol](models/README.md#research-protocol). Questions about the protocol and metadata are welcome through [GitHub Issues](https://github.com/bbgdo/uv_seam_prediction/issues).
 
 ## Licensing
 
