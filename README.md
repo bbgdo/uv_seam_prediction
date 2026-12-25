@@ -74,3 +74,14 @@ The tests use synthetic fixtures and run without the research assets. CUDA-speci
 This release includes training and evaluation code, dataset manifests, family splits, and a synthetic example that demonstrates preprocessing. The feature ablations used seeds [11](datasets/splits/seed_11.json), [22](datasets/splits/seed_22.json), and [33](datasets/splits/seed_33.json). The final comparison used only seed 33.
 
 The character meshes were generated using Autodesk Character Generator under educational access. This release excludes the original meshes, derived training tensors, and trained checkpoints. Reproducing the reported metrics requires the original research assets and run settings. See the [experiment protocol](models/README.md#research-protocol). Questions about the protocol and metadata are welcome through [GitHub Issues](https://github.com/bbgdo/uv_seam_prediction/issues).
+
+## Licensing
+
+These licenses cover software independently authored by Bohdan Tarverdiiev.
+
+- [MIT](LICENSE-MIT) covers the standalone Python code in [models](models/), [tools](tools/), [tests](tests/), and [preprocessing](preprocessing/), except for the Blender scripts below.
+- [GPL-3.0-or-later](blender_addon/uv_seam_predictor/COPYING) covers the [Blender add-on](blender_addon/uv_seam_predictor/), [blender_obj.py](preprocessing/blender_obj.py), [convert_to_obj.py](preprocessing/convert_to_obj.py), and [fbx_to_obj.py](preprocessing/autodesk_char_gen/fbx_to_obj.py). The [add-on notice](blender_addon/uv_seam_predictor/NOTICE.md) records the version choice.
+
+The licenses exclude research assets, dataset manifests, family splits, meshes, tensors, and checkpoints. Third-party material and external dependencies retain their own licenses.
+
+The sparse model uses ideas from [MeshCNN](https://github.com/ranahanocka/MeshCNN) and relates to [SparseMeshCNN research](https://septentrio.uit.no/index.php/nldl/article/view/6281). The add-on runs the standalone predictor in a separate Python process.
