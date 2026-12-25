@@ -35,6 +35,7 @@ class SavedRun:
     seed: int
     config: dict[str, Any]
     summary: dict[str, Any]
+    split_verified: bool = False
 
 
 @dataclass(frozen=True)

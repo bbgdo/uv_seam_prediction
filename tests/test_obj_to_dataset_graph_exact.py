@@ -4,10 +4,14 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 import numpy as np
 import torch
 
+from models.meshcnn_full.mesh import load_meshcnn_dataset
+from models.utils.dataset import load_dataset
+from preprocessing.augment_meshes import augment_obj_file, main as augment_main
 from preprocessing.compute_features import compute_edge_features, main as inspect_features
 from preprocessing.obj_parser import parse_obj
 from preprocessing.build_gnn_dataset import (
@@ -71,6 +75,97 @@ def _topology_and_truth(path: Path):
 
 
 class ExactObjDatasetGraphTests(unittest.TestCase):
+    def test_converters_reject_collisions_without_renaming_numbered_models(self):
+        with patch.dict('sys.modules', bpy=Mock()):
+            from preprocessing import convert_to_obj
+            from preprocessing.autodesk_char_gen import fbx_to_obj
+
+        with _mesh_dir_with_files({'body.fbx': '', 'body_1.fbx': ''}) as source:
+            out = source.parent / 'out'
+            argv = ['blender', '--', str(source), '--out', str(out)]
+            with patch('sys.argv', argv), patch.object(fbx_to_obj, 'process_fbx', return_value=True) as export:
+                fbx_to_obj.main()
+                self.assertEqual(export.call_count, 2)
+                existing = out / 'body.obj'
+                existing.write_text('preserve')
+                for converter in (fbx_to_obj, convert_to_obj):
+                    with self.assertRaisesRegex(FileExistsError, 'body.obj'):
+                        converter.main()
+                self.assertEqual(existing.read_text(), 'preserve')
+                self.assertEqual(list(out.iterdir()), [existing])
+        with _mesh_dir_with_files({'body.fbx': '', 'body.glb': ''}) as source:
+            with patch('sys.argv', ['blender', '--', str(source)]), self.assertRaisesRegex(ValueError, 'multiple inputs'):
+                convert_to_obj.main()
+
+    def test_repeated_obj_copy_preserves_existing_file(self):
+        with patch.dict('sys.modules', bpy=Mock()):
+            from preprocessing import convert_to_obj
+
+        with _mesh_dir('original') as source, patch('sys.argv', ['blender', '--', str(source)]):
+            convert_to_obj.main()
+            (source / 'fixture.obj').write_text('changed')
+            with self.assertRaises(FileExistsError):
+                convert_to_obj.main()
+            self.assertEqual((source.parent / 'meshes_OBJ/already_obj/fixture.obj').read_text(), 'original')
+
+    def test_nonfinite_obj_coordinates_identify_source_and_line(self):
+        for line in ('v 1 nan 3', 'vt inf 0', 'vn 0 0 -1e400'):
+            with self.subTest(line=line), _obj_file('# mesh\n' + line) as path:
+                with self.assertRaisesRegex(ValueError, 'fixture.obj: line 2: non-finite'):
+                    parse_obj(path)
+        with _obj_file(NON_SEAM_SHARED_EDGE.replace('v 0 0 0', 'v 1e100 0 0')) as path:
+            with self.assertRaisesRegex(ValueError, 'fixture.obj.*float32'):
+                build_meshcnn_sample(path, resolve_feature_selection('paper14'))
+
+    def test_nonfinite_augmentation_does_not_create_copies(self):
+        with _obj_file('v 0 nan 1') as path:
+            with self.assertRaisesRegex(ValueError, 'fixture.obj: non-finite'):
+                augment_obj_file(path, 1, True, 0.1, False, 1, 0.1, 1, 1, np.random.default_rng(42))
+            with patch('sys.argv', ['augment', str(path.parent), '--enable-noise', '--noise', 'inf']):
+                with self.assertRaises(SystemExit):
+                    augment_main()
+            self.assertFalse(path.with_name('fixture_aug0.obj').exists())
+        with _obj_file(NON_SEAM_SHARED_EDGE) as path:
+            rng = Mock()
+            rng.normal.return_value = np.full((4, 3), np.inf)
+            with self.assertRaisesRegex(ValueError, 'non-finite augmented'):
+                augment_obj_file(path, 1, True, 0.1, False, 1, 0.1, 1, 1, rng)
+            self.assertFalse(path.with_name('fixture_aug0.obj').exists())
+
+    def test_nonfinite_generated_features_fail_before_serialization(self):
+        with _obj_file(NON_SEAM_SHARED_EDGE) as path:
+            sample = build_meshcnn_sample(path, resolve_feature_selection('paper14'))
+            features = sample.edge_features.numpy().copy()
+            features[1, 0] = np.nan
+            with patch('preprocessing.labeled_mesh.compute_edge_features_for_selection',
+                       return_value=(features, sample.unique_edges.numpy(), None)):
+                with self.assertRaisesRegex(ValueError, 'non-finite pos_x_i at edge 1'):
+                    process_mesh(path, feature_group='paper14')
+
+    def test_nonfinite_saved_inputs_are_rejected_by_both_loaders(self):
+        with _obj_file(NON_SEAM_SHARED_EDGE) as path:
+            graph = build_dual_data(process_mesh(path, feature_group='paper14'))
+            sample = build_meshcnn_sample(path, resolve_feature_selection('paper14'))
+            dataset_path = path.with_suffix('.pt')
+            for item, loader, fields in (
+                (graph, load_dataset, ('x', 'y')),
+                (sample, load_meshcnn_dataset, ('edge_features', 'edge_labels', 'vertices')),
+            ):
+                for field in fields:
+                    with self.subTest(field=field):
+                        original = getattr(item, field)
+                        setattr(item, field, torch.full_like(original.float(), float('inf')))
+                        torch.save([item], dataset_path)
+                        with self.assertRaisesRegex(ValueError, f'fixture.obj.*non-finite.*{field}'):
+                            loader(dataset_path)
+                        setattr(item, field, original)
+
+    def test_builder_advises_training_subset_weight(self):
+        with _mesh_dir(NON_SEAM_SHARED_EDGE) as source, redirect_stdout(StringIO()) as output:
+            build_dataset_main([str(source), '--feature-group', 'paper14'])
+        self.assertIn('training subset', output.getvalue())
+        self.assertNotIn('--pos-weight', output.getvalue())
+
     def test_dataset_representations_share_edge_order_features_and_labels(self):
         selection = resolve_feature_selection('custom', enable_dihedral=True, enable_density=True)
         with _obj_file(NON_SEAM_SHARED_EDGE) as path:

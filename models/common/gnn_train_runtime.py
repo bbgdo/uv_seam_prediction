@@ -67,10 +67,12 @@ def logger_config(
         'num_layers': config.num_layers,
         'dropout': config.dropout,
         'lr': config.lr,
+        'weight_decay': config.weight_decay,
+        'epochs': config.epochs,
         'focal_gamma': config.focal_gamma,
         'patience': config.patience,
         'dataset': args.dataset,
-        'feature_group': getattr(args, 'feature_group', None),
+        'feature_group': getattr(args, 'feature_group', None) or 'paper14',
         'feature_flags': {
             'ao': bool(getattr(args, 'enable_ao', False)),
             'signed_dihedral': bool(getattr(args, 'enable_dihedral', False)),

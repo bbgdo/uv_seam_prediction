@@ -331,17 +331,53 @@ class EvaluateSavedModelsTests(unittest.TestCase):
             splits_dir.mkdir()
             (splits_dir / 'seed_7.json').write_text('{}')
 
-            targets = discover_saved_gnn_runs(Namespace(
-                runs_root=str(root),
-                splits_dir=str(splits_dir),
-                gnn_dataset='custom_override.pt',
-                experiments=['control14'],
-                seeds=[7],
-            ))
+            with self.assertWarnsRegex(UserWarning, 'unverified split'):
+                targets = discover_saved_gnn_runs(Namespace(
+                    runs_root=str(root),
+                    splits_dir=str(splits_dir),
+                    gnn_dataset='custom_override.pt',
+                    experiments=['control14'],
+                    seeds=[7],
+                ))
 
         self.assertEqual(len(targets), 1)
         self.assertEqual(targets[0].dataset_path, Path('custom_override.pt'))
         self.assertEqual(targets[0].experiment, 'control14')
+
+    def test_discovery_checks_training_families_independently_of_location_and_order(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'best_model.pth').touch()
+            (root / 'summary.json').write_text('{}')
+            path = root / 'seed_7.json'
+            _write_split(path, seed=7, train=['b', 'a'])
+            config = dict(model_name='gatv2', in_dim=14, hidden_dim=8, num_layers=2,
+                          dropout=0.2, seed=7, resolution_tag='all', dataset='original.pt')
+            args = Namespace(runs_root=root, splits_dir=root, gnn_dataset='moved.pt', model='gatv2',
+                             experiments=None, seeds=None)
+            config_path = root / 'config.json'
+            config_path.write_text(json.dumps(config))
+            with self.assertWarnsRegex(UserWarning, 'unverified split'):
+                self.assertFalse(discover_targets(args)[0].split_verified)
+
+            split = dict(train=['a', 'b'], val=['val'], test=['test'], seed=7,
+                         resolution_tag='all', dataset_path='original.pt')
+            config_path.write_text(json.dumps(dict(config, split=split)))
+            target, = discover_targets(args)
+            self.assertTrue(target.split_verified)
+            self.assertEqual(target.dataset_path, Path('moved.pt'))
+            requested = json.loads(path.read_text())
+            for key, value in (('seed', 8), ('resolution_tag', 'base'), ('train_group_ids', ['x']),
+                               ('test_group_ids', []), ('val_group_ids', [1, 'val']),
+                               ('val_group_ids', ['test']), ('test_group_ids', ['val'])):
+                with self.subTest(key=key), self.assertRaisesRegex(ValueError, key.split('_group')[0]):
+                    path.write_text(json.dumps({**requested, key: value}))
+                    discover_targets(args)
+            path.write_text(json.dumps(requested))
+            for key, value in (('seed', 8), ('resolution_tag', 'base')):
+                with self.subTest(saved=key), self.assertRaisesRegex(ValueError, key):
+                    config_path.write_text(json.dumps(dict(config, split={**split, key: value})))
+                    discover_targets(args)
 
     def test_mixed_model_root_filters_explicit_model_and_requires_single_auto_family(self):
         with TemporaryDirectory() as tmp:
@@ -352,7 +388,8 @@ class EvaluateSavedModelsTests(unittest.TestCase):
                 run_dir = root / model / 'experiments' / 'control14' / f'seed_{seed}'
                 run_dir.mkdir(parents=True)
                 (run_dir / 'best_model.pth').touch()
-                config = {'dataset': 'archived.pt', 'seed': seed}
+                config = {'dataset': 'archived.pt', 'seed': seed, 'resolution_tag': 'all',
+                          'split': {'train': ['train'], 'val': ['val'], 'test': ['test']}}
                 if model == 'sparsemeshcnn':
                     config.update(model=model, model_config={}, feature_metadata={})
                 else:

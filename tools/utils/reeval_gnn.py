@@ -9,7 +9,7 @@ from models.common.gnn_train_data import apply_runtime_feature_selection
 from models.common.gnn_train_loop import collect_logits_labels
 from models.common.gnn_train_runtime import model_kwargs
 from models.common.gnn_config import replace_config
-from models.utils.dataset import filter_dataset_by_resolution, load_dataset, load_split_json_metadata, split_dataset
+from models.utils.dataset import filter_dataset_by_resolution, load_dataset, split_dataset
 from preprocessing.feature_registry import resolve_feature_selection
 from tools.utils.json_io import read_json
 from tools.utils.reeval_common import SavedRun
@@ -87,13 +87,11 @@ def evaluate_saved_gnn_run(
     dataset = filter_dataset_by_resolution(dataset, resolution_tag)
     dataset = apply_runtime_feature_selection(dataset, selection)
 
-    split_payload = load_split_json_metadata(target.split_path)
-    split_dataset_path = split_payload.get('dataset_path') or None
     _, val, test, split_info = split_dataset(
         dataset,
         seed=target.seed,
         split_json_in=target.split_path,
-        dataset_path=split_dataset_path,
+        require_nonempty=True,
         resolution_tag=resolution_tag,
     )
 

@@ -72,6 +72,7 @@ def build_reevaluation_payload(
         },
         'feature_selection': feature_selection,
         'split': {
+            'training_metadata_verified': target.split_verified,
             'seed': split_info.get('seed'),
             'resolution_tag': split_info.get('resolution_tag'),
             'val_graphs': val_graphs,

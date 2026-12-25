@@ -42,6 +42,8 @@ def load_labeled_mesh(
             f'missing occurrences={seam_truth.audit.missing_uv_occurrences}'
         )
     mesh = build_feature_mesh_from_topology(topology)
+    if np.any(np.abs(mesh.vertices) > np.finfo(np.float32).max):
+        raise ValueError(f'{file_path}: vertex coordinates exceed the float32 range')
     edge_features, unique_edges, _ = compute_edge_features_for_selection(
         mesh,
         feature_selection,

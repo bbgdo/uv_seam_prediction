@@ -5,7 +5,7 @@ from pathlib import Path
 
 from models.common.gnn_registry import SUPPORTED_GNN_MODELS
 from tools.utils.ablation_specs import EXPERIMENT_SPECS
-from tools.utils.ablation_splits import split_path_for_seed
+from tools.utils.ablation_splits import split_path_for_seed, validate_saved_split
 from tools.utils.json_io import read_json
 from tools.utils.reeval_common import SavedRun
 
@@ -84,6 +84,10 @@ def discover_saved_runs(args: Namespace, models: tuple[str, ...]) -> list[SavedR
         if not split_path.is_file():
             raise ValueError(f'missing frozen split JSON for seed {seed}: {split_path}')
         summary_path = run_dir / 'summary.json'
+        summary = _read_run_metadata(summary_path)
+        verified = validate_saved_split(
+            run_dir, config, summary, split_path, seed, config.get('resolution_tag', 'all'),
+        )
         targets.append(SavedRun(
             run_dir=run_dir,
             checkpoint_path=checkpoint_path,
@@ -94,7 +98,8 @@ def discover_saved_runs(args: Namespace, models: tuple[str, ...]) -> list[SavedR
             experiment=experiment,
             seed=seed,
             config=config,
-            summary=_read_run_metadata(summary_path),
+            summary=summary,
+            split_verified=verified,
         ))
 
     if not targets:

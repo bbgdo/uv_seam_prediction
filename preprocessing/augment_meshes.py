@@ -154,6 +154,8 @@ def augment_obj_file(
         return []
 
     vertices = np.array([_parse_vertex_line(lines[i]) for i in vertex_indices])
+    if not np.isfinite(vertices).all():
+        raise ValueError(f'{obj_path}: non-finite vertex coordinates')
     local_scale = _compute_local_vertex_scale(lines, face_indices, vertices) if enable_noise else None
 
     created = []
@@ -177,6 +179,8 @@ def augment_obj_file(
             )
 
         perturbed = vertices + offsets
+        if not np.isfinite(perturbed).all():
+            raise ValueError(f'{obj_path}: non-finite augmented coordinates for copy {copy_idx}')
 
         new_lines = lines.copy()
         for line_idx, v_idx in zip(vertex_indices, range(len(perturbed))):
@@ -204,6 +208,9 @@ def main():
     parser.add_argument('--shift-falloff', type=float, default=2.0, help='Shift falloff exponent; larger values localize the shift more strongly (default: 2.0)')
     parser.add_argument('--shift-strength', type=float, default=0.02, help='Gaussian shift vector std in mesh units (default: 0.02)')
     args = parser.parse_args()
+    for key, value in vars(args).items():
+        if isinstance(value, float) and not np.isfinite(value):
+            parser.error(f"--{key.replace('_', '-')} must be finite")
 
     if not args.enable_noise and not args.enable_shift:
         print('[error] enable at least one augmentation mode: --enable-noise and/or --enable-shift')

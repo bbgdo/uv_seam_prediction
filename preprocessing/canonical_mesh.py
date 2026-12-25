@@ -65,4 +65,7 @@ def validated_edge_feature_names(
             f'{file_path.name}: resolved feature_names length {len(feature_names)} does not match '
             f'computed edge feature dim {feature_dim}; feature_names={feature_names}'
         )
+    if not np.isfinite(edge_features).all():
+        row, col = np.argwhere(~np.isfinite(edge_features))[0]
+        raise ValueError(f'{file_path}: non-finite {feature_names[col]} at edge {row}')
     return feature_names

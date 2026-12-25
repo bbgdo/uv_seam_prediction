@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import sys
 import time
 from pathlib import Path
@@ -50,6 +51,8 @@ def parse_pool_ratios(value: str) -> tuple[float, float]:
     pool_ratios = tuple(float(item.strip()) for item in value.split(',') if item.strip())
     if len(pool_ratios) != 2:
         raise ValueError('--pool-ratios must contain exactly two comma-separated values')
+    if not all(map(math.isfinite, pool_ratios)):
+        raise ValueError('--pool-ratios must be finite')
     return pool_ratios
 
 
@@ -87,11 +90,10 @@ def split_training_dataset(dataset, dataset_path: Path, args, seed: int):
         seed=seed,
         split_json_in=args.split_json_in,
         split_json_out=args.split_json_out,
+        require_nonempty=True,
         dataset_path=dataset_path,
         resolution_tag=args.resolution_tag,
     )
-    if not train or not val or not test:
-        raise ValueError('train/val/test split produced an empty split; use a larger dataset or adjust ratios')
     return train, val, test, split_info
 
 
@@ -122,6 +124,10 @@ def build_training_config_payload(
         'model': 'sparsemeshcnn',
         'dataset': str(dataset_path),
         'model_config': model_config,
+        'lr': args.lr,
+        'weight_decay': args.weight_decay,
+        'epochs': args.epochs,
+        'patience': args.patience,
         'feature_metadata': feature_metadata,
         'focal_gamma': args.focal_gamma,
         'pos_weight': float(pos_weight.item()),

@@ -8,10 +8,10 @@ from pathlib import Path
 import bpy
 
 if __package__:
-    from ..blender_obj import export_selected_obj, reset_scene
+    from ..blender_obj import check_obj_targets, export_selected_obj, reset_scene
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from blender_obj import export_selected_obj, reset_scene
+    from blender_obj import check_obj_targets, export_selected_obj, reset_scene
 
 
 MESH_NAME_PATTERN = re.compile(r'H_DDS_(MidRes|HighRes|LowRes)')
@@ -53,6 +53,7 @@ def main() -> None:
     if not fbx_files:
         parser.error(f'no FBX files found in {fbx_dir}')
     output_dir = (args.out or fbx_dir).resolve()
+    check_obj_targets([output_dir / f'{path.stem}.obj' for path in fbx_files])
     output_dir.mkdir(parents=True, exist_ok=True)
 
     exported = sum(process_fbx(path, output_dir) for path in fbx_files)

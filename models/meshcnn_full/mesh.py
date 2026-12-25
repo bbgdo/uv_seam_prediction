@@ -7,6 +7,7 @@ from typing import Any
 import numpy as np
 import torch
 
+from models.utils.dataset import validate_finite_tensors
 from preprocessing.label_sources import EXACT_OBJ_LABEL_SOURCE
 
 
@@ -231,4 +232,5 @@ def load_meshcnn_dataset(path: str | Path) -> list[MeshCNNSample]:
     for sample in dataset:
         if not isinstance(sample, MeshCNNSample):
             raise ValueError(f'expected MeshCNNSample objects, got {type(sample)}')
+        validate_finite_tensors(sample, path, ('edge_features', 'edge_labels', 'vertices'))
     return [_ensure_sample_cpu(sample) for sample in dataset]

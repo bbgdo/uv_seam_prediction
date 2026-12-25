@@ -1,4 +1,5 @@
 import json
+import math
 from pathlib import Path
 
 import torch
@@ -15,6 +16,14 @@ SPLIT_GROUP_KEYS = {
 MAX_POS_WEIGHT = 100.0
 
 
+def validate_finite_tensors(sample, path: str | Path, fields: tuple[str, ...]) -> None:
+    for field in fields:
+        value = getattr(sample, field, None)
+        if isinstance(value, torch.Tensor) and not torch.isfinite(value).all():
+            source = getattr(sample, 'file_path', None) or 'unknown mesh'
+            raise ValueError(f'{path}: {source} has non-finite values in {field}')
+
+
 def load_dataset(path: str | Path) -> list[Data]:
     path = Path(path)
     if not path.exists():
@@ -25,6 +34,8 @@ def load_dataset(path: str | Path) -> list[Data]:
     if not isinstance(dataset, list) or not dataset:
         raise ValueError(f"expected a non-empty list of Data objects, got: {type(dataset)}")
 
+    for graph in dataset:
+        validate_finite_tensors(graph, path, ('x', 'y'))
     return dataset
 
 
@@ -333,6 +344,7 @@ def split_dataset(
     split_json_out: str | Path | None = None,
     dataset_path: str | Path | None = None,
     resolution_tag: str | None = None,
+    require_nonempty: bool = False,
 ) -> tuple[list[Data], list[Data], list[Data], dict]:
     groups = _group_dataset(dataset)
 
@@ -343,6 +355,8 @@ def split_dataset(
         val_keys = split_info['val']
         test_keys = split_info['test']
     else:
+        if not math.isfinite(val_ratio) or not math.isfinite(test_ratio):
+            raise ValueError('val_ratio and test_ratio must be finite')
         train_keys, val_keys, test_keys = _weighted_split_group_keys(groups, val_ratio, test_ratio, seed)
 
         split_info = _split_info(
@@ -362,6 +376,11 @@ def split_dataset(
     train = [d for k in train_keys for d in groups[k]]
     val = [d for k in val_keys for d in groups[k]]
     test = [d for k in test_keys for d in groups[k]]
+
+    if require_nonempty:
+        empty = [name for name in SPLIT_GROUP_KEYS if not split_info[name]]
+        if empty:
+            raise ValueError(f"empty split: {', '.join(empty)}. Check family counts, split IDs and ratios")
 
     if split_json_out:
         save_split_json(split_json_out, split_info)

@@ -397,6 +397,8 @@ class TrainConfigMetadataTests(unittest.TestCase):
 
             config = json.loads((run_dir / 'config.json').read_text(encoding='utf-8'))
             self.assertEqual(config['model'], 'sparsemeshcnn')
+            self.assertEqual((config['lr'], config['weight_decay']), (1e-3, 1e-4))
+            self.assertEqual((config['epochs'], config['patience']), (1, 50))
             self.assertNotIn('internal_model_type', config)
 
 

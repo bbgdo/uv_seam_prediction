@@ -10,7 +10,7 @@ from models.meshcnn_full.mesh import load_meshcnn_dataset
 from models.meshcnn_full.model import MeshCNNSegmenter
 from models.meshcnn_full.training_data import load_manifest, slice_meshcnn_dataset_features
 from models.meshcnn_full.training_loop import predict_logits_labels
-from models.utils.dataset import filter_dataset_by_resolution, load_split_json_metadata, split_dataset
+from models.utils.dataset import filter_dataset_by_resolution, split_dataset
 from preprocessing.feature_registry import resolve_feature_selection
 from tools.utils.json_io import read_json
 from tools.utils.reeval_common import SavedRun
@@ -81,13 +81,11 @@ def evaluate_saved_meshcnn_run(
         load_manifest(target.dataset_path),
     )
 
-    split_payload = load_split_json_metadata(target.split_path)
-    split_dataset_path = split_payload.get('dataset_path') or None
     _, val, test, split_info = split_dataset(
         dataset,
         seed=target.seed,
         split_json_in=target.split_path,
-        dataset_path=split_dataset_path,
+        require_nonempty=True,
         resolution_tag=resolution_tag,
     )
 

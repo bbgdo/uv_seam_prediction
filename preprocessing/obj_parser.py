@@ -1,4 +1,5 @@
 import argparse
+import math
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -33,18 +34,24 @@ def _parse_float_triplet(parts: list[str], line_number: int, kind: str) -> tuple
     if len(parts) < 4:
         raise ObjParseError(f'line {line_number}: {kind} requires three coordinates')
     try:
-        return float(parts[1]), float(parts[2]), float(parts[3])
+        values = float(parts[1]), float(parts[2]), float(parts[3])
     except ValueError as exc:
         raise ObjParseError(f'line {line_number}: invalid {kind} coordinate') from exc
+    if not all(map(math.isfinite, values)):
+        raise ObjParseError(f'line {line_number}: non-finite {kind} coordinate')
+    return values
 
 
 def _parse_uv(parts: list[str], line_number: int) -> tuple[float, float]:
     if len(parts) < 3:
         raise ObjParseError(f'line {line_number}: vt requires at least two coordinates')
     try:
-        return float(parts[1]), float(parts[2])
+        values = float(parts[1]), float(parts[2])
     except ValueError as exc:
         raise ObjParseError(f'line {line_number}: invalid vt coordinate') from exc
+    if not all(map(math.isfinite, values)):
+        raise ObjParseError(f'line {line_number}: non-finite vt coordinate')
+    return values
 
 
 def _resolve_obj_index(raw: str, count: int, line_number: int, label: str) -> int:
@@ -129,7 +136,10 @@ def parse_obj_text(text: str, file_path: str | Path | None = None) -> ObjMesh:
 def parse_obj(path: str | Path) -> ObjMesh:
     obj_path = Path(path)
     text = obj_path.read_text(encoding='utf-8', errors='replace')
-    return parse_obj_text(text, file_path=obj_path)
+    try:
+        return parse_obj_text(text, file_path=obj_path)
+    except ObjParseError as exc:
+        raise ObjParseError(f'{obj_path}: {exc}') from exc
 
 
 def main() -> None:

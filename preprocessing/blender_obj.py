@@ -5,6 +5,17 @@ from pathlib import Path
 import bpy
 
 
+def check_obj_targets(targets: list[Path]) -> None:
+    """Reject collisions before importing or writing any mesh in the batch."""
+    seen = set()
+    for path in targets:
+        if path in seen:
+            raise ValueError(f'multiple inputs would write {path}. Use distinct names or output directories')
+        if path.exists() or path.is_symlink():
+            raise FileExistsError(f'output already exists: {path}. Choose a new output directory')
+        seen.add(path)
+
+
 def reset_scene() -> None:
     if bpy.context.active_object and bpy.context.active_object.mode != 'OBJECT':
         bpy.ops.object.mode_set(mode='OBJECT')

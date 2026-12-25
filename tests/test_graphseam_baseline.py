@@ -298,6 +298,13 @@ class GraphSeamBaselineTests(unittest.TestCase):
 
         self.assertEqual(model(x, edge_index).shape, (4,))
 
+    def test_gnn_logger_config_records_default_feature_group(self):
+        args = parse_training_args(['--model', 'graphsage'])
+        args.in_dim = 14
+        payload = logger_config(args, build_runtime_config(args), 'DualGraphSAGE', torch.ones(1),
+                                {}, {}, 3, 42, (1, 1, 1))
+        self.assertEqual(payload['feature_group'], 'paper14')
+
     def test_gnn_logger_config_uses_canonical_metadata_fields(self):
         args = parse_training_args([
             '--model', 'gatv2',
@@ -319,6 +326,8 @@ class GraphSeamBaselineTests(unittest.TestCase):
         )
 
         self.assertEqual(payload['hidden_dim'], config.hidden_size)
+        self.assertEqual(payload['weight_decay'], config.weight_decay)
+        self.assertEqual(payload['epochs'], config.epochs)
         self.assertEqual(payload['resolution_tag'], 'all')
         self.assertNotIn('hidden', payload)
         self.assertNotIn('resolution_selector', payload)

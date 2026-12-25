@@ -74,6 +74,7 @@ def train_gnn(args: argparse.Namespace) -> None:
         seed=split_seed,
         split_json_in=args.split_json_in,
         split_json_out=args.split_json_out,
+        require_nonempty=True,
         dataset_path=args.dataset,
         resolution_tag=args.resolution_tag,
     )

@@ -3,10 +3,18 @@ from argparse import Namespace
 from unittest.mock import patch
 
 from models.common.gnn_train_runtime import build_runtime_config
+from models.meshcnn_full.train import parse_pool_ratios
 from tools import run_training
 
 
 class RunTrainingTests(unittest.TestCase):
+    def test_nonfinite_training_parameters_are_rejected(self):
+        for option in ('lr', 'dropout', 'pos-weight', 'weight-decay', 'focal-gamma', 'val-ratio', 'test-ratio'):
+            with self.subTest(option=option), self.assertRaises(SystemExit):
+                run_training.parse_args([f'--{option}=nan'])
+        with self.assertRaisesRegex(ValueError, 'finite'):
+            parse_pool_ratios('0.8,inf')
+
     def test_parse_graphsage_defaults(self):
         args = run_training.parse_args(['--model', 'graphsage', '--epochs', '1'])
 

@@ -1,4 +1,5 @@
 import argparse
+import math
 from datetime import datetime
 
 try:
@@ -196,6 +197,9 @@ def _normalize_namespace(
         raise ValueError(f'unsupported model for this entrypoint: {args.model}')
     if getattr(args, 'graphsage_mean', False) and args.model != 'graphsage':
         raise ValueError('--graphsage-mean requires --model graphsage')
+    for key, value in vars(args).items():
+        if isinstance(value, float) and not math.isfinite(value):
+            raise ValueError(f"--{key.replace('_', '-')} must be finite")
     return fill_training_defaults(args)
 
 

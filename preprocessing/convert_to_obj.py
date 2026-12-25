@@ -8,10 +8,10 @@ from pathlib import Path
 import bpy
 
 if __package__:
-    from .blender_obj import export_selected_obj, reset_scene
+    from .blender_obj import check_obj_targets, export_selected_obj, reset_scene
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from blender_obj import export_selected_obj, reset_scene
+    from blender_obj import check_obj_targets, export_selected_obj, reset_scene
 
 
 SUPPORTED_SUFFIXES = {'.blend', '.dae', '.fbx', '.glb', '.gltf', '.obj'}
@@ -37,15 +37,6 @@ def import_meshes(path: Path) -> None:
         raise RuntimeError('Blender cancelled the import')
 
 
-def _unused_obj_path(directory: Path, stem: str) -> Path:
-    target = directory / f'{stem}.obj'
-    counter = 1
-    while target.exists():
-        target = directory / f'{stem}_{counter}.obj'
-        counter += 1
-    return target
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('input_dir', type=Path)
@@ -63,15 +54,20 @@ def main() -> None:
     files = sorted(p for p in input_dir.iterdir() if p.is_file() and p.suffix.lower() in SUPPORTED_SUFFIXES)
     if not files:
         parser.error(f'no supported files in {input_dir}')
+    targets = [
+        output_dir / 'already_obj' / path.name if path.suffix.lower() == '.obj'
+        else output_dir / f'{path.stem}.obj'
+        for path in files
+    ]
+    check_obj_targets(targets)
     output_dir.mkdir(parents=True, exist_ok=True)
 
     converted = copied = failed = 0
-    for path in files:
+    for path, target in zip(files, targets):
         try:
             if path.suffix.lower() == '.obj':
-                existing_objs = output_dir / 'already_obj'
-                existing_objs.mkdir(exist_ok=True)
-                shutil.copy2(path, existing_objs / path.name)
+                target.parent.mkdir(exist_ok=True)
+                shutil.copy2(path, target)
                 copied += 1
                 continue
 
@@ -83,7 +79,6 @@ def main() -> None:
                     obj.select_set(False)
             if not bpy.context.selected_objects:
                 raise RuntimeError('no mesh objects found')
-            target = _unused_obj_path(output_dir, path.stem)
             export_selected_obj(target, triangulate=args.triangulate)
             print(f'{path.name} -> {target.name}')
             converted += 1

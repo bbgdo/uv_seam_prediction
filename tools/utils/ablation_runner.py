@@ -3,12 +3,16 @@ from __future__ import annotations
 import argparse
 import subprocess
 import sys
+import warnings
 from pathlib import Path
 from typing import Any
 
+from models.common.gnn_registry import get_gnn_model
+from preprocessing.feature_registry import PAPER14_FEATURE_NAMES
+
 from .ablation_datasets import get_gnn_dataset_arg
 from .ablation_reports import collect_success_record, failure_record
-from .ablation_splits import resolve_control14_run_dir, split_json_for_seed
+from .ablation_splits import resolve_control14_run_dir, split_json_for_seed, validate_saved_split
 from .ablation_specs import (
     ABLATION_MODELS,
     BASELINE_EXPERIMENT,
@@ -16,6 +20,7 @@ from .ablation_specs import (
     experiment_feature_label,
     is_meshcnn_model,
 )
+from .json_io import read_json
 
 
 TRAINING_SCRIPT = Path(__file__).resolve().parents[1] / 'run_training.py'
@@ -79,6 +84,53 @@ def build_train_command(
     return command
 
 
+def _validate_control14(run_dir: Path, model: str, mean: bool, seed: int, split_json: Path, resolution: str) -> None:
+    config_path = run_dir / 'config.json'
+    config = read_json(config_path) if config_path.is_file() else {}
+    summary = read_json(run_dir / 'summary.json')
+    if not isinstance(config, dict) or not isinstance(summary, dict) or 'runs' in summary:
+        raise ValueError(f'{run_dir}: expected a single control14 run')
+
+    expected_models = {model}
+    if not is_meshcnn_model(model):
+        expected_models.add(get_gnn_model(model).display_name)
+    missing = {'model', 'feature_group'}
+    if model == 'graphsage':
+        missing.add('aggr')
+    for metadata in (config, summary):
+        if metadata.get('experiment') not in (None, BASELINE_EXPERIMENT):
+            raise ValueError(f'{run_dir}: expected a control14 experiment')
+        for key in ('model_name', 'model'):
+            if metadata.get(key) is not None:
+                if metadata[key] not in expected_models:
+                    raise ValueError(f'{run_dir}: {key}={metadata[key]!r} does not match {model}')
+                missing.discard('model')
+        if model == 'graphsage' and metadata.get('aggr') is not None:
+            expected_aggr = 'mean' if mean else 'lstm'
+            if metadata['aggr'] != expected_aggr:
+                raise ValueError(f'{run_dir}: expected GraphSAGE aggr={expected_aggr}')
+            missing.discard('aggr')
+        for features in (metadata, metadata.get('feature_metadata') or {}, metadata.get('model_config') or {}):
+            if not isinstance(features, dict):
+                raise ValueError(f'{run_dir}: expected control14 metadata objects')
+            if features.get('feature_group') is not None:
+                if features['feature_group'] != 'paper14':
+                    raise ValueError(f'{run_dir}: control14 requires feature_group=paper14')
+                missing.discard('feature_group')
+            names = features.get('feature_names')
+            if names is not None and names != list(PAPER14_FEATURE_NAMES):
+                raise ValueError(f'{run_dir}: incompatible control14 feature_names')
+            flags = features.get('feature_flags') or {}
+            if not isinstance(flags, dict) or any(flags.values()):
+                raise ValueError(f'{run_dir}: control14 cannot enable extra feature flags')
+            for key in ('in_dim', 'feature_dim', 'in_channels'):
+                if features.get(key) is not None and features[key] != 14:
+                    raise ValueError(f'{run_dir}: control14 requires {key}=14')
+    if missing:
+        warnings.warn(f"{run_dir}: unverified control14 metadata ({', '.join(sorted(missing))})", stacklevel=2)
+    validate_saved_split(run_dir, config, summary, split_json, seed, resolution)
+
+
 def run_experiment(
     *,
     args: argparse.Namespace,
@@ -101,6 +153,9 @@ def run_experiment(
             else None
         )
         if external_baseline is not None:
+            _validate_control14(
+                external_baseline, model, getattr(args, 'graphsage_mean', False), seed, split_json, args.resolution_tag,
+            )
             print(
                 f"{model}: {spec.phase}/{spec.name} seed {seed} "
                 f"features={experiment_feature_label(spec)} using baseline run {external_baseline}"

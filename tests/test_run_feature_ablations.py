@@ -741,6 +741,51 @@ class FeatureAblationRunnerTests(unittest.TestCase):
         self.assertEqual(records[0]['split_json'], str(explicit_split))
         self.assertEqual(commands[0][commands[0].index('--split-json-in') + 1], str(explicit_split))
 
+    def test_external_control_requires_consistent_run_metadata(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            control = root / 'control14'
+            run = control / 'seed_7'
+            run.mkdir(parents=True)
+            (control / 'summary.json').write_text('{"runs": []}')
+            summary = _summary(7, 0.1, 0.5, 0.2, 0.4)
+            (run / 'summary.json').write_text(json.dumps(summary))
+            split = dict(train=['a'], val=['b'], test=['c'], seed=7, resolution_tag='all')
+            (root / 'seed_7.json').write_text(json.dumps(dict(
+                train_group_ids=['a'], val_group_ids=['b'], test_group_ids=['c'], seed=7, resolution_tag='all',
+            )))
+            args = Namespace(output_root=root, splits_dir=root, seeds=[7], control14_run_dir=str(control),
+                             model='graphsage', graphsage_mean=True, resolution_tag='all')
+            config = dict(model_name='graphsage', model='DualGraphSAGE', feature_group='paper14',
+                          in_dim=14, seed=7, aggr='mean', split=split)
+
+            def reuse(**overrides):
+                (run / 'config.json').write_text(json.dumps({**config, **overrides}))
+                return run_experiment(args=args, spec=EXPERIMENT_SPECS['control14'])
+
+            self.assertEqual(reuse()[0]['run_dir'], str(run))
+            for change in (
+                dict(model_name='gatv2'), dict(feature_group='custom'), dict(aggr='lstm'),
+                dict(experiment='ao'), dict(feature_metadata=['custom']),
+                dict(in_dim=21), dict(feature_flags={'ao': True}), dict(seed=8),
+                dict(split=dict(split, val=['c'], test=['b'])), dict(resolution_tag='base'),
+            ):
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    reuse(**change)
+            (run / 'summary.json').write_text(json.dumps(dict(summary, seed=8)))
+            with self.assertRaisesRegex(ValueError, 'seed'):
+                reuse()
+            (run / 'summary.json').write_text(json.dumps(summary))
+            args.model = 'sparsemeshcnn'
+            args.graphsage_mean = False
+            config = dict(model=args.model, seed=7, split=split, feature_metadata={'feature_group': 'paper14'},
+                          model_config={'in_channels': 14})
+            self.assertEqual(reuse()[0]['status'], 'completed')
+            with self.assertRaisesRegex(ValueError, 'feature_names'):
+                reuse(feature_metadata={'feature_names': list(reversed(PAPER14_FEATURE_NAMES))})
+            with self.assertRaisesRegex(ValueError, 'in_channels'):
+                reuse(model_config={'in_channels': 21})
+
     def test_run_experiment_reuses_control14_seed_dirs(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -771,7 +816,8 @@ class FeatureAblationRunnerTests(unittest.TestCase):
                 model='gatv2',
             )
 
-            records = run_experiment(args=args, spec=EXPERIMENT_SPECS['control14'], runner=fake_runner)
+            with self.assertWarnsRegex(UserWarning, 'unverified control14'):
+                records = run_experiment(args=args, spec=EXPERIMENT_SPECS['control14'], runner=fake_runner)
 
         self.assertEqual([record['status'] for record in records], ['completed', 'completed'])
         self.assertEqual(records[0]['run_dir'], str(control_dir / 'seed_11'))

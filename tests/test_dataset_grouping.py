@@ -16,6 +16,27 @@ def _data(file_path):
 
 
 class DatasetGroupingTests(unittest.TestCase):
+    def test_required_subsets_checked_before_saving_or_reusing_splits(self):
+        dataset = [_data(f'{key}.obj') for key in 'abc']
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'split.json'
+            with self.assertRaisesRegex(ValueError, 'empty split: val'):
+                split_dataset(dataset[:2], split_json_out=path, require_nonempty=True)
+            self.assertFalse(path.exists())
+            for subset in ('train', 'val', 'test'):
+                payload = dict(train_group_ids=['a'], val_group_ids=['b'], test_group_ids=['c'],
+                               seed=42, dataset_path=None, resolution_tag=None)
+                other = 'train' if subset != 'train' else 'test'
+                payload[other + '_group_ids'].extend(payload[subset + '_group_ids'])
+                payload[subset + '_group_ids'] = []
+                path.write_text(json.dumps(payload))
+                with self.subTest(subset=subset), self.assertRaisesRegex(ValueError, 'empty split: ' + subset):
+                    split_dataset(dataset, split_json_in=path, require_nonempty=True)
+
+    def test_nonfinite_split_ratios_are_rejected(self):
+        with self.assertRaisesRegex(ValueError, 'finite'):
+            split_dataset([_data('a.obj')], val_ratio=float('nan'))
+
     def test_default_grouping_uses_family_ids(self):
         dataset = [
             _data('mesh_10000f.obj'),
