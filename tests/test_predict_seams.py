@@ -25,6 +25,7 @@ from models.common.gnn_train_runtime import logger_config  # noqa: E402
 from preprocessing.build_gnn_dataset import build_dual_edge_index_from_unique_edges  # noqa: E402
 from preprocessing.obj_parser import parse_obj_text  # noqa: E402
 from preprocessing.topology import WeldConfig, build_topology  # noqa: E402
+from tools.utils.prediction_models import load_weights_payload  # noqa: E402
 
 
 SQUARE_OBJ = """
@@ -80,6 +81,14 @@ def _assert_prediction_artifact_loads(test_case, config, payload):
 
 
 class PredictSeamsTests(unittest.TestCase):
+    def test_failed_weights_only_load_does_not_retry_unrestricted_loading(self):
+        weights_path = Path('checkpoint.pth')
+        device = torch.device('cpu')
+        with patch('tools.utils.prediction_models.torch.load', side_effect=ValueError('bad state')) as load:
+            with self.assertRaisesRegex(predict_seams.PredictionError, 'PyTorch state dictionary'):
+                load_weights_payload(weights_path, device)
+        load.assert_called_once_with(weights_path, map_location=device, weights_only=True)
+
     def test_threshold_resolution_precedence(self):
         self.assertEqual(predict_seams.resolve_threshold(0.8), 0.8)
         with self.assertRaisesRegex(predict_seams.PredictionError, 'threshold is required'):

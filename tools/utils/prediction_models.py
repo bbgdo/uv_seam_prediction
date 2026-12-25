@@ -8,7 +8,7 @@ import torch
 
 from models.common.gnn_registry import get_gnn_model
 from models.meshcnn_full.model import MeshCNNSegmenter
-from tools.utils.prediction_common import PredictionError, coerce_dict, normalize_artifact_model_name, normalize_model_name
+from tools.utils.prediction_common import MODEL_TYPES, PredictionError, coerce_dict, normalize_artifact_model_name
 
 
 def resolve_device(requested: str) -> torch.device:
@@ -22,10 +22,9 @@ def resolve_device(requested: str) -> torch.device:
 def resolve_model_type(requested: str, config: dict[str, Any], weights_path: Path) -> str:
     del weights_path
     if requested != 'auto':
-        resolved = normalize_model_name(requested)
-        if resolved is None:
+        if requested not in MODEL_TYPES:
             raise PredictionError(f'unsupported model type: {requested}', 'InvalidModelType')
-        return resolved
+        return requested
 
     for key in ('model', 'model_name'):
         resolved = normalize_artifact_model_name(config.get(key))
@@ -130,14 +129,12 @@ def normalize_probabilities(probabilities: np.ndarray, expected_length: int) -> 
 
 def load_weights_payload(weights_path: Path, device: torch.device) -> Any:
     try:
-        try:
-            return torch.load(weights_path, map_location=device, weights_only=True)
-        except TypeError:
-            return torch.load(weights_path, map_location=device)
-        except Exception:
-            return torch.load(weights_path, map_location=device, weights_only=False)
+        return torch.load(weights_path, map_location=device, weights_only=True)
     except Exception as exc:
-        raise PredictionError(f'failed to load model weights: {weights_path}', 'InvalidWeights') from exc
+        raise PredictionError(
+            f'failed to load model weights as a PyTorch state dictionary: {weights_path}',
+            'InvalidWeights',
+        ) from exc
 
 
 def extract_state_dict(payload: Any) -> dict[str, torch.Tensor]:

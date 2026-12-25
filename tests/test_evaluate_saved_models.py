@@ -12,8 +12,10 @@ from tools.evaluate_saved_models import (
     build_report_grid,
     compute_threshold_metrics_fast,
     discover_saved_gnn_runs,
+    discover_targets,
     exact_validation_threshold,
     load_reference_control_reevaluations,
+    main,
 )
 from tools.utils.reeval_gnn import feature_selection_from_config, load_state_dict, runtime_config_from_saved
 from tools.utils.reeval_thresholds import best_threshold_index
@@ -289,6 +291,14 @@ class EvaluateSavedModelsTests(unittest.TestCase):
         custom = build_report_grid('0.99,1.0,0.995')
         self.assertEqual(custom, [0.99, 0.995])
 
+    def test_report_grid_rejects_nonfinite_or_impractically_dense_specs(self):
+        self.assertEqual(build_report_grid('0.0:0.3:0.1'), [0.0, 0.1, 0.2, 0.3])
+        for spec in ('0:inf:0.1', '-inf:0.9:0.1', 'nan,0.5', '0:1:nan', '0:1:1e-15'):
+            with self.subTest(spec=spec), self.assertRaises(ValueError):
+                build_report_grid(spec)
+        with self.assertRaisesRegex(ValueError, 'threshold_decimals'):
+            compute_threshold_metrics_fast(np.array([0.5]), np.array([1]), threshold_decimals=20)
+
     def test_default_dense_grid_generation(self):
         grid = build_report_grid()
 
@@ -332,6 +342,73 @@ class EvaluateSavedModelsTests(unittest.TestCase):
         self.assertEqual(len(targets), 1)
         self.assertEqual(targets[0].dataset_path, Path('custom_override.pt'))
         self.assertEqual(targets[0].experiment, 'control14')
+
+    def test_mixed_model_root_filters_explicit_model_and_requires_single_auto_family(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'config.json').write_text('{"model_name": "gatv2"}', encoding='utf-8')
+            splits_dir = root / 'splits'
+            for seed, model in enumerate(('gatv2', 'graphsage', 'sparsemeshcnn'), start=1):
+                run_dir = root / model / 'experiments' / 'control14' / f'seed_{seed}'
+                run_dir.mkdir(parents=True)
+                (run_dir / 'best_model.pth').touch()
+                config = {'dataset': 'archived.pt', 'seed': seed}
+                if model == 'sparsemeshcnn':
+                    config.update(model=model, model_config={}, feature_metadata={})
+                else:
+                    config.update(model_name=model, in_dim=14, hidden_dim=8, num_layers=2, dropout=0.2)
+                    if model == 'graphsage':
+                        config['skip_connections'] = 'hidden'
+                (run_dir / 'config.json').write_text(json.dumps(config), encoding='utf-8')
+                (run_dir / 'summary.json').write_text('{}', encoding='utf-8')
+                _write_split(splits_dir / f'seed_{seed}.json', seed=seed)
+
+            args = Namespace(runs_root=str(root), splits_dir=str(splits_dir), model='graphsage',
+                             gnn_dataset='override.pt', experiments=None, seeds=None)
+            target, = discover_targets(args)
+            self.assertEqual(target.config['model_name'], 'graphsage')
+            self.assertEqual(target.dataset_path, Path('override.pt'))
+
+            args.model = 'auto'
+            with self.assertRaisesRegex(ValueError, 'multiple model families'):
+                discover_targets(args)
+            args.seeds = [3]
+            target, = discover_targets(args)
+            self.assertEqual(target.config['model'], 'sparsemeshcnn')
+            self.assertEqual(target.dataset_path, Path('archived.pt'))
+
+            main(['--runs-root', str(root), '--splits-dir', str(splits_dir),
+                  '--model', 'gatv2', '--dry-run'])
+            self.assertFalse(list(root.rglob('reeval_exact_threshold.json')))
+
+    def test_materialization_uses_copied_run_and_rejects_mixed_model_reports(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old_run = root / 'archived'
+            old_run.mkdir()
+            old_summary = old_run / 'summary.json'
+            old_summary.write_text('{}', encoding='utf-8')
+            suite = root / 'copied'
+            copied_run = suite / 'experiments' / 'control14' / 'seed_1'
+            copied_run.mkdir(parents=True)
+            copied_summary = copied_run / 'summary.json'
+            copied_summary.write_text('{}', encoding='utf-8')
+            result = _reeval('control14', 1, exact_f1=0.5, half_f1=0.4, delta_f1=0.02)
+            result['run_identity']['run_dir'] = str(old_run)
+            result['model_family'] = {'model_name': 'graphsage'}
+            result['exact_validation_optimal_threshold'] = 0.9
+            (copied_run / 'reeval_exact_threshold.json').write_text(json.dumps(result), encoding='utf-8')
+            args = ['--runs-root', str(suite), '--model', 'graphsage', '--materialize-only', '--update-run-summaries']
+            main(args)
+            self.assertEqual(json.loads(old_summary.read_text(encoding='utf-8')), {})
+            self.assertEqual(json.loads(copied_summary.read_text(encoding='utf-8'))['best_validation_threshold'], 0.9)
+
+            other = suite / 'other'
+            other.mkdir()
+            result['model_family'] = {'model_name': 'gatv2'}
+            (other / 'reeval_exact_threshold.json').write_text(json.dumps(result), encoding='utf-8')
+            with self.assertRaisesRegex(SystemExit, 'single-model --runs-root'):
+                main(args)
 
     def test_aggregate_json_structure_from_mocked_reevaluations(self):
         payload = aggregate_reevaluations([

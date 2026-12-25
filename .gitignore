@@ -1,4 +1,7 @@
 .venv/
+.release-audit/
+/data/
+/uv_seam_predictor.zip
 *.pt
 *.pth
 *.obj

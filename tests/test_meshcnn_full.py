@@ -12,7 +12,7 @@ import trimesh
 
 from models.meshcnn_full.mesh import MeshCNNSample, build_mesh_adjacency, load_meshcnn_dataset
 from models.meshcnn_full.model import MeshCNNSegmenter
-from models.meshcnn_full.train import train_sparsemeshcnn
+from models.meshcnn_full.train import prepare_training_dataset, train_sparsemeshcnn
 from models.meshcnn_full.training_data import slice_meshcnn_dataset_features
 from preprocessing.build_meshcnn_dataset import (
     DEFAULT_OUTPUT,
@@ -312,6 +312,30 @@ class MeshCNNFullTests(unittest.TestCase):
 
 
 class TrainConfigMetadataTests(unittest.TestCase):
+    def test_prepare_training_dataset_selects_requested_resolution(self):
+        baseline = _sample_with_features(list(PAPER14_FEATURE_NAMES))
+        baseline.file_path = 'character.obj'
+        high_resolution = _sample_with_features(list(PAPER14_FEATURE_NAMES))
+        high_resolution.file_path = 'character_h.obj'
+        with tempfile.TemporaryDirectory() as tmp:
+            dataset_path = Path(tmp) / 'samples.pt'
+            torch.save([baseline, high_resolution], dataset_path)
+            args = Namespace(
+                dataset=str(dataset_path),
+                resolution_tag='h',
+                feature_group='paper14',
+                enable_ao=False,
+                enable_dihedral=False,
+                enable_symmetry=False,
+                enable_density=False,
+                enable_thickness_sdf=False,
+            )
+
+            _, selected, metadata = prepare_training_dataset(args)
+
+        self.assertEqual([sample.file_path for sample in selected], ['character_h.obj'])
+        self.assertEqual(metadata['feature_dim'], 14)
+
     def test_train_config_writes_sparsemeshcnn_model_name(self):
         sample = _sample_with_features(list(PAPER14_FEATURE_NAMES))
         samples = [sample]

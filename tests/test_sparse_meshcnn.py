@@ -1,10 +1,12 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import mock
 
 import torch
 import torch.nn.functional as F
 
-from models.meshcnn_full.mesh import MeshCNNSample
+from models.meshcnn_full.mesh import MeshCNNSample, load_meshcnn_dataset
 from models.meshcnn_full.sparse_layers import SparseMeshConv, SparseMeshPool, SparseMeshUnpool
 from models.meshcnn_full.model import MeshCNNSegmenter
 from models.meshcnn_full.sparse_precompute import (
@@ -14,6 +16,7 @@ from models.meshcnn_full.sparse_precompute import (
     get_or_build_sparse_cache,
     materialize_sparse_cache_for_step,
 )
+from models.meshcnn_full.training_loop import run_epoch
 
 
 def _unique_edges_from_faces(faces: torch.Tensor) -> torch.Tensor:
@@ -144,6 +147,24 @@ class SparsePrecomputeTests(unittest.TestCase):
         self.assertIs(cache, sample.sparse_cache)
         _assert_persistent_cache_cpu_only(self, sample)
 
+    def test_old_serialized_cache_is_reused_without_merged_adjacency(self):
+        sample = _toy_sample()
+        cache = build_sparse_cache(sample, pool_ratios=(0.6,), min_edges_per_level=1)
+        self.assertNotIn('line_adj_levels', cache)
+        cache['line_adj_levels'] = [cache['slot_adj_levels'][0][0]]
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'cached_samples.pt'
+            torch.save([sample], path)
+            loaded, = load_meshcnn_dataset(path)
+        saved_cache = loaded.sparse_cache
+
+        reused = get_or_build_sparse_cache(loaded, pool_ratios=(0.6,), min_edges_per_level=1)
+        materialized = materialize_sparse_cache_for_step(reused, 'cpu')
+
+        self.assertIs(reused, saved_cache)
+        self.assertNotIn('line_adj_levels', reused)
+        self.assertNotIn('line_adj_levels', materialized)
+
     def test_persistent_sparse_cache_rejects_device_cache_entries(self):
         sample = _toy_sample()
         cache = build_sparse_cache(sample, pool_ratios=(0.6, 0.4), min_edges_per_level=1)
@@ -231,6 +252,19 @@ class SparseModelTests(unittest.TestCase):
         )
         logits = model(sample)
         self.assertEqual(logits.shape[0], sample.unique_edges.shape[0])
+
+    def test_epoch_reports_pool_sizes_and_restored_edge_count(self):
+        sample = _toy_sample(fin=15)
+        model = MeshCNNSegmenter(in_channels=15, hidden_channels=8, pool_ratios=(0.6,), min_edges=1)
+
+        _, metrics, diagnostics = run_epoch(model, [sample], torch.device('cpu'), torch.tensor([1.0]), 2.0)
+
+        self.assertEqual(diagnostics, {
+            'pool/layer0_input_edges': 5.0,
+            'pool/layer0_output_edges': 3.0,
+            'unpool/final_edge_count_mismatch': 0.0,
+        })
+        self.assertIn('pred_pos_rate', metrics)
 
     @unittest.skipUnless(torch.cuda.is_available(), 'CUDA large-mesh smoke requires a GPU')
     def test_backward_large_mesh_smoke(self):

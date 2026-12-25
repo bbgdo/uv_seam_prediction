@@ -16,25 +16,14 @@ except ModuleNotFoundError:
 ensure_repo_root_on_path()
 
 from models.meshcnn_full.mesh import SPARSE_MESHCNN_SAMPLE_FORMAT, MeshCNNSample, build_mesh_adjacency  # noqa: E402
-from preprocessing.canonical_mesh import (  # noqa: E402
-    build_feature_mesh_from_topology,
-    resolve_endpoint_order,
-    validate_exact_edge_order,
-    validated_edge_feature_names,
-)
-from preprocessing.compute_features import ENDPOINT_ORDERS, compute_edge_features_for_selection  # noqa: E402
-from preprocessing.feature_registry import FEATURE_GROUP_NAMES, ResolvedFeatureSet, resolve_feature_selection  # noqa: E402
+from preprocessing.canonical_mesh import resolve_endpoint_order  # noqa: E402
+from preprocessing.compute_features import add_feature_arguments, feature_selection_from_args  # noqa: E402
+from preprocessing.feature_registry import ResolvedFeatureSet  # noqa: E402
 from preprocessing.label_sources import EXACT_OBJ_LABEL_SOURCE  # noqa: E402
-from preprocessing.obj_parser import parse_obj  # noqa: E402
-from preprocessing.seam_labels import extract_seam_truth  # noqa: E402
-from preprocessing.topology import WeldConfig, build_topology  # noqa: E402
+from preprocessing.labeled_mesh import load_labeled_mesh, manifest_path_for_dataset  # noqa: E402
 
 
 DEFAULT_OUTPUT = 'dataset_sparsemeshcnn_paper14.pt'
-
-
-def manifest_path_for_dataset(dataset_path: Path) -> Path:
-    return dataset_path.with_name(f'{dataset_path.stem}_manifest.json')
 
 
 def validate_saved_meshcnn_feature_metadata(samples: list[MeshCNNSample]) -> None:
@@ -62,59 +51,32 @@ def build_meshcnn_sample(
 ) -> MeshCNNSample:
     file_path = Path(obj_path)
     endpoint_order = resolve_endpoint_order(feature_selection.feature_group, endpoint_order)
-
-    obj_mesh = parse_obj(file_path)
-    topology = build_topology(obj_mesh, WeldConfig.exact())
-    seam_truth = extract_seam_truth(topology)
-    if seam_truth.audit.missing_uv_occurrences:
-        raise ValueError(
-            f'{EXACT_OBJ_LABEL_SOURCE} requires vt indices for every face corner; '
-            f'missing occurrences={seam_truth.audit.missing_uv_occurrences}'
-        )
-
-    feature_mesh = build_feature_mesh_from_topology(
-        topology,
-        empty_message='exact OBJ MeshCNN samples require a non-empty triangle mesh',
-    )
-    edge_features, unique_edges, _ = compute_edge_features_for_selection(
-        feature_mesh,
-        feature_selection,
-        endpoint_order=endpoint_order,
-        rng_seed=endpoint_seed,
-    )
-    feature_names = validated_edge_feature_names(feature_selection, edge_features, file_path)
-    validate_exact_edge_order(unique_edges, topology.canonical_edges, file_path)
-
-    faces = np.asarray(feature_mesh.faces, dtype=np.int64)
+    labeled = load_labeled_mesh(file_path, feature_selection, endpoint_order, endpoint_seed)
+    faces = np.asarray(labeled.mesh.faces, dtype=np.int64)
     unique_edges, edge_to_faces, face_to_edges, edge_neighbors, boundary_mask = build_mesh_adjacency(
-        faces,
-        unique_edges,
-    )
-    labels = np.asarray(
-        [1.0 if seam_truth.seam_map[(int(edge[0]), int(edge[1]))] else 0.0 for edge in unique_edges],
-        dtype=np.float32,
+        faces, labeled.unique_edges
     )
 
     return MeshCNNSample(
-        vertices=torch.from_numpy(np.asarray(feature_mesh.vertices, dtype=np.float32)),
+        vertices=torch.from_numpy(np.asarray(labeled.mesh.vertices, dtype=np.float32)),
         faces=torch.from_numpy(faces.astype(np.int64)),
         unique_edges=torch.from_numpy(unique_edges.astype(np.int64)),
-        edge_features=torch.from_numpy(edge_features.astype(np.float32)),
-        edge_labels=torch.from_numpy(labels),
+        edge_features=torch.from_numpy(labeled.edge_features),
+        edge_labels=torch.from_numpy(labeled.edge_labels),
         edge_neighbors=torch.from_numpy(edge_neighbors.astype(np.int64)),
         edge_to_faces=torch.from_numpy(edge_to_faces.astype(np.int64)),
         face_to_edges=torch.from_numpy(face_to_edges.astype(np.int64)),
         boundary_mask=torch.from_numpy(boundary_mask.astype(bool)),
         file_path=str(file_path),
         feature_group=feature_selection.feature_group,
-        feature_names=feature_names,
+        feature_names=labeled.feature_names,
         feature_flags=feature_selection.feature_flags.as_dict(),
         density_config=dict(feature_selection.density_config) if feature_selection.density_config else None,
         endpoint_order=endpoint_order,
         label_source=EXACT_OBJ_LABEL_SOURCE,
-        weld_mode=topology.weld_audit.mode,
-        seam_edge_count=int(seam_truth.audit.seam_edges),
-        boundary_edge_count=int(seam_truth.audit.boundary_edges),
+        weld_mode=labeled.weld_mode,
+        seam_edge_count=labeled.seam_audit.seam_edges,
+        boundary_edge_count=labeled.seam_audit.boundary_edges,
     )
 
 
@@ -182,35 +144,17 @@ def write_dataset(samples: list[MeshCNNSample], output_path: Path, overwrite: bo
     return manifest_path
 
 
-def resolve_feature_cli_selection(args: argparse.Namespace) -> ResolvedFeatureSet:
-    return resolve_feature_selection(
-        args.feature_group,
-        enable_ao=args.enable_ao,
-        enable_dihedral=args.enable_dihedral,
-        enable_symmetry=args.enable_symmetry,
-        enable_density=args.enable_density,
-        enable_thickness_sdf=args.enable_thickness_sdf,
-    )
-
-
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description='Build isolated MeshCNN edge-segmentation samples from OBJ files.')
     parser.add_argument('mesh_dir', nargs='?', default='./meshes')
     parser.add_argument('--output', default=DEFAULT_OUTPUT)
     parser.add_argument('--overwrite', action='store_true')
     parser.add_argument('--max-meshes', type=int, default=None)
-    parser.add_argument('--feature-group', choices=FEATURE_GROUP_NAMES, default='paper14')
-    parser.add_argument('--enable-ao', action='store_true', help='Enable AO endpoint features for custom group')
-    parser.add_argument('--enable-dihedral', action='store_true', help='Enable signed dihedral for custom group')
-    parser.add_argument('--enable-symmetry', action='store_true', help='Enable symmetry distance for custom group')
-    parser.add_argument('--enable-density', action='store_true', help='Enable relative density features for custom group')
-    parser.add_argument('--enable-thickness-sdf', action='store_true', help='Enable inward ray thickness for custom group')
-    parser.add_argument('--endpoint-order', choices=('auto', *ENDPOINT_ORDERS), default='auto')
-    parser.add_argument('--endpoint-seed', type=int, default=42)
+    add_feature_arguments(parser)
     args = parser.parse_args(argv)
 
     try:
-        feature_selection = resolve_feature_cli_selection(args)
+        feature_selection = feature_selection_from_args(args)
     except ValueError as exc:
         parser.error(str(exc))
     endpoint_order = resolve_endpoint_order(feature_selection.feature_group, args.endpoint_order)
@@ -220,6 +164,8 @@ def main(argv: list[str] | None = None) -> None:
         parser.error(f'directory not found: {mesh_dir}')
     obj_files = sorted(mesh_dir.glob('**/*.obj'))
     if args.max_meshes is not None:
+        if args.max_meshes < 1:
+            parser.error('--max-meshes must be positive')
         obj_files = obj_files[:args.max_meshes]
     if not obj_files:
         parser.error(f'no .obj files found in {mesh_dir}')

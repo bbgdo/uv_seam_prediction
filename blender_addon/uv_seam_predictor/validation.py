@@ -51,9 +51,16 @@ def validate_configured_paths(prefs, settings):
 
 
 
-def require_unchanged_topology(obj, expected_counts):
-    current_counts = (len(obj.data.vertices), len(obj.data.edges))
-    if current_counts != expected_counts:
+def mesh_topology(mesh):
+    return (
+        len(mesh.vertices),
+        tuple(tuple(edge.vertices) for edge in mesh.edges),
+        tuple(tuple(face.vertices) for face in mesh.polygons),
+    )
+
+
+def require_unchanged_topology(obj, expected_topology):
+    if mesh_topology(obj.data) != expected_topology:
         raise ValueError('Mesh topology changed while prediction was running. No seams were applied.')
 
 

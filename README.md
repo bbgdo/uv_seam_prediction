@@ -1,16 +1,28 @@
 # UV Seam Prediction
 
-Predict UV seam edges on triangulated OBJ meshes with GraphSAGE-LSTM, GATv2, or SparseMeshCNN. The repository includes two dataset builders, training and feature ablations, checkpoint reevaluation, inference with topology postprocessing, and a Blender add-on.
+Predict which edges of a triangulated 3D mesh should be cut when unwrapping it into UV islands. The project studies how geometric features and mesh connectivity can help automate seam placement while leaving artists in control of the final cuts.
 
-## Install on CPU
+## How it works
 
-Create a virtual environment with Python 3.11.
+For training, the dataset builders extract seam labels from OBJ face-corner UV indices and compute geometric features for each mesh edge. The models learn to score each edge. At inference time, the same geometric features can be computed for a mesh without UVs. Optional topology postprocessing connects nearby seam endpoints and removes short branches from the predicted seam network.
+
+| Architecture | Training representation | Experiment role |
+| --- | --- | --- |
+| GraphSAGE | PyTorch Geometric dual graph | LSTM aggregation for the final comparison and mean aggregation for the feature component analysis |
+| GATv2 | PyTorch Geometric dual graph | Graph attention over adjacent mesh edges |
+| SparseMeshCNN | Mesh edge features and connectivity | Mesh convolutions with sparse edge pooling |
+
+In the dual graph, each mesh edge becomes a graph node. All three architectures support the 14-channel `control14` baseline, the 21-channel `custom5` extension, and the component-analysis cases that extend the baseline with one or two features.
+
+## Install
+
+Use Python 3.11 and run commands from the repository root. The CPU workflows were exercised on Windows with Python 3.11.9 and PyTorch 2.10.0+cpu.
 
 ```sh
 python -m venv .venv
 ```
 
-On Windows PowerShell activate it with `.venv\Scripts\Activate.ps1`. On POSIX shells use `. .venv/bin/activate`. Then select CPU PyTorch and install the project dependencies.
+Activate the environment with `.\.venv\Scripts\Activate.ps1` in Windows PowerShell or `. .venv/bin/activate` on POSIX. Install the CPU build of PyTorch first, then the pinned runtime dependencies.
 
 ```sh
 python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.10.0
@@ -18,49 +30,45 @@ python -m pip install -r requirements.txt
 python -m pip check
 ```
 
-For regression tests, install `requirements-dev.txt` and run `python -m pytest -q -rs`. The suite reports CUDA-specific skips on a CPU host. For optional training plots and SparseMeshCNN TensorBoard logging, install `requirements-reporting.txt`.
+For a GPU environment, use the PyTorch 2.10.0 build that matches your platform and CUDA support in place of the CPU install. For example, for the CUDA 12.6 build, use `python -m pip install --index-url https://download.pytorch.org/whl/cu126 torch==2.10.0` before installing the same runtime requirements. CUDA execution and hosted CI are unverified for this revision. [PyTorch installation commands](https://pytorch.org/get-started/previous-versions/#v2100)
 
-For CUDA, install the PyTorch 2.10.0 build that matches your platform before installing the core requirements. To recover the former CUDA 12.6 snapshot from Git history, run `git archive -o cuda126-requirements.zip 641e85f937ee95106e8bae7aa482e22d29ce4333 requirements.txt`.
+## Quick start
 
-## Try both dataset builders
-
-Build from the original synthetic mesh in `examples/`. Each command writes a dataset and a JSON manifest for one mesh with five edges, four labeled seams, and 14 features per edge.
+Build both dataset formats from the [included two-triangle mesh](examples/two_triangles.obj). This example needs only the CPU environment and uses no research data or checkpoint.
 
 ```sh
 python preprocessing/build_gnn_dataset.py examples --feature-group paper14 --endpoint-order fixed --save --output runs/demo/gnn.pt
 python preprocessing/build_meshcnn_dataset.py examples --feature-group paper14 --endpoint-order fixed --output runs/demo/meshcnn.pt
 ```
 
-Use the GNN format for GraphSAGE and GATv2, and the SparseMeshCNN format for SparseMeshCNN. Training meshes need UV indices on each face corner. See the builder options for preparing your own data. [Preprocessing](preprocessing/README.md)
+Each builder writes a dataset and a sibling `*_manifest.json`. The two outputs describe the same five mesh edges, four of them marked as seams, with 14 feature channels per edge. Use `--overwrite` to rebuild at the same paths.
 
-## Train, compare features, and reevaluate
+## Workflows
 
-Use `tools/run_training.py` for a single run and `tools/run_feature_ablations.py` for feature comparisons. The CSIT component analysis and final comparison used different epoch budgets, seed sets, and GraphSAGE aggregations. The model guide records the settings, commands, report outputs, and reevaluation procedure. [Models and experiments](models/README.md)
+| Task | Guide |
+| --- | --- |
+| Export labeled meshes, build datasets, and inspect seam labels | [Data preparation](preprocessing/README.md) |
+| Train models, run feature ablations, reevaluate checkpoints, and generate reports | [Training and experiments](models/README.md) |
+| Run checkpoint inference and edit seams in Blender | [Prediction and Blender](docs/prediction.md) |
 
-## Predict seams
-
-Use a compatible `best_model.pth` and its adjacent `config.json`, or pass the config with `--config-json`. Load datasets and checkpoints from trusted sources. This example uses a raw cutoff of `0.5`.
-
-```sh
-python tools/predict_seams.py --mesh-path examples/two_triangles.obj --model-weights runs/checkpoints/best_model.pth --feature-bundle auto --device cpu --threshold 0.5 --no-postprocess --output-json runs/demo/seams.json
-```
-
-Automatic inference uses the feature metadata and saved endpoint order. Older configs without endpoint order use `random` for `paper14` and `fixed` for `custom`. Prediction accepts historical SparseMeshCNN aliases, GraphSAGE mean aggregation, alternative GNN hidden-width keys, and wrapped state dictionaries. Reevaluation requires the supported saved-run schema and matching data.
-
-Enable `--postprocess` to skeletonize seams, bridge gaps, and prune short branches. `--threshold` still controls raw diagnostics. The topology pipeline starts with its own `--postprocess-tau-low` candidate cutoff and writes stage diagnostics to the prediction JSON.
-
-## Use the Blender add-on
-
-Zip the add-on directory with `uv_seam_predictor/` at the archive root. Install the ZIP from Blender's Add-ons preferences and enable **ML Seams**. The add-on declares Blender 4.0 as its minimum version.
+## Development
 
 ```sh
-python -m zipfile -c uv_seam_predictor.zip blender_addon/uv_seam_predictor
+python -m pip install -r requirements-dev.txt
+python -m pytest -q -rs
 ```
 
-In the add-on preferences, set **Python Executable** to your external environment's Python and **Prediction Script** to `tools/predict_seams.py` in this checkout. Select a mesh with viewport modifiers disabled. In **3D View > Sidebar > Auto Seams**, choose the weights file, set the threshold, and run **Predict Seams**. Keep the model's `config.json` beside the weights. The panel also provides manual gap filling, dangling seam cleanup, and mirroring.
+The test suite reports CUDA-specific skips on CPU. See [training and experiments](models/README.md#reports-and-plots) for optional plotting and TensorBoard dependencies.
 
-Blender provides its own `bpy`, `bmesh`, and `mathutils`. The external Python environment runs the ML inference process.
+| Directory | Contents |
+| --- | --- |
+| [`preprocessing/`](preprocessing/) | OBJ parsing, labels, geometry features, and dataset builders |
+| [`datasets/`](datasets/) | Research manifests and frozen split metadata |
+| [`models/`](models/) | Architectures, training code, and seam topology |
+| [`tools/`](tools/) | Training, ablation, reevaluation, and prediction commands |
+| [`blender_addon/`](blender_addon/) | Blender add-on and interactive seam correction |
+| [`examples/`](examples/) and [`tests/`](tests/) | Synthetic input and regression coverage |
 
-## Research artifacts and licensing
+## Research artifacts
 
-The checkout provides dataset manifests, family split JSON files, and an original synthetic example. A full replay of the reported metrics requires the matching datasets, checkpoints, run configuration, and frozen splits. Code licensing and redistribution terms for Autodesk source assets, derived data, and model weights remain subject to author confirmation.
+The repository includes dataset manifests, a frozen family split, and the synthetic example. A replay of the reported experiments requires the matching feature tensors, checkpoint and run configuration where applicable, and original splits. See the [experiment protocol and reproducibility notes](models/README.md#research-protocol). Citation details, code licensing, and redistribution terms for research assets and weights are pending confirmation.

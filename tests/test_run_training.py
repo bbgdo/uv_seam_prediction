@@ -13,19 +13,25 @@ class RunTrainingTests(unittest.TestCase):
         self.assertEqual(args.model, 'graphsage')
         self.assertEqual(args.dataset, 'dataset_dual.pt')
         self.assertEqual(args.feature_group, None)
-        self.assertFalse(args.mean_debug)
+        self.assertFalse(args.graphsage_mean)
         self.assertEqual(build_runtime_config(args).aggr, 'lstm')
         self.assertTrue(args.run_dir.startswith('runs/dual_graphsage_'))
 
-    def test_mean_options_switch_only_graphsage_to_mean_aggregation(self):
-        for option in ('--mean_debug', '--graphsage-mean'):
-            with self.subTest(option=option):
-                graphsage_args = run_training.parse_args(['--model', 'graphsage', '--epochs', '1', option])
-                gatv2_args = run_training.parse_args(['--model', 'gatv2', '--epochs', '1', option])
+    def test_graphsage_mean_switches_aggregation(self):
+        args = run_training.parse_args(['--model', 'graphsage', '--epochs', '1', '--graphsage-mean'])
 
-                self.assertTrue(graphsage_args.mean_debug)
-                self.assertEqual(build_runtime_config(graphsage_args).aggr, 'mean')
-                self.assertEqual(build_runtime_config(gatv2_args).aggr, 'lstm')
+        self.assertTrue(args.graphsage_mean)
+        self.assertEqual(build_runtime_config(args).aggr, 'mean')
+
+    def test_cli_rejects_removed_or_inapplicable_options(self):
+        for argv in (
+            ['--model', 'gatv2', '--graphsage-mean'],
+            ['--model', 'sparsemeshcnn', '--graphsage-mean'],
+            ['--mean_debug'],
+            ['--in-dim', '14'],
+        ):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit):
+                run_training.parse_args(argv)
 
     def test_parse_gatv2_defaults(self):
         args = run_training.parse_args(['--model', 'gatv2', '--epochs', '1'])
@@ -65,12 +71,12 @@ class RunTrainingTests(unittest.TestCase):
     def test_architecture_script_accepts_namespace(self):
         from models.dual_graphsage import train as graphsage_train
 
-        args = Namespace(dataset='dataset.pt', epochs=1)
         with patch.object(run_training, 'train_gnn') as train_gnn:
-            graphsage_train.main(args)
+            graphsage_train.main(Namespace(dataset='dataset.pt', epochs=1, graphsage_mean=True))
 
         train_gnn.assert_called_once()
         self.assertEqual(train_gnn.call_args.args[0].model, 'graphsage')
+        self.assertEqual(build_runtime_config(train_gnn.call_args.args[0]).aggr, 'mean')
 
     def test_sparsemeshcnn_script_accepts_namespace(self):
         from models.meshcnn_full import train as sparsemeshcnn_train

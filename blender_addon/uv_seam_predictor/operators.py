@@ -63,10 +63,6 @@ def _resolved_run_settings(settings):
     )
 
 
-def _mesh_topology_counts(mesh):
-    return (len(mesh.vertices), len(mesh.edges))
-
-
 def _load_error_log(path):
     if not path:
         return
@@ -95,7 +91,7 @@ class UVSEAM_OT_predict_seams(bpy.types.Operator):
     _original_mode = 'OBJECT'
     _prefs = None
     _run_settings = None
-    _topology_counts = None
+    _exported_topology = None
 
     def invoke(self, context, event):
         self._job = None
@@ -104,7 +100,7 @@ class UVSEAM_OT_predict_seams(bpy.types.Operator):
         self._original_mode = 'OBJECT'
         self._prefs = None
         self._run_settings = None
-        self._topology_counts = None
+        self._exported_topology = None
 
         settings = _settings(context)
         paths = None
@@ -128,7 +124,7 @@ class UVSEAM_OT_predict_seams(bpy.types.Operator):
             if obj.mode != 'OBJECT':
                 _ensure_object_mode()
 
-            self._topology_counts = _mesh_topology_counts(obj.data)
+            self._exported_topology = validation.mesh_topology(obj.data)
 
             paths = inference.create_temp_work_files()
             export_obj.export_object_to_obj_with_hidden_triangulation(obj, paths['obj_path'])
@@ -152,7 +148,7 @@ class UVSEAM_OT_predict_seams(bpy.types.Operator):
             self._obj = None
             self._prefs = None
             self._run_settings = None
-            self._topology_counts = None
+            self._exported_topology = None
             self.report({'ERROR'}, message)
             return {'CANCELLED'}
 
@@ -192,7 +188,7 @@ class UVSEAM_OT_predict_seams(bpy.types.Operator):
         try:
             if self._obj is None or self._obj.name not in bpy.data.objects:
                 raise ValueError('Active mesh was removed while prediction was running. No seams were applied.')
-            validation.require_unchanged_topology(self._obj, self._topology_counts)
+            validation.require_unchanged_topology(self._obj, self._exported_topology)
             predicted_keys = seam_mapping.load_predicted_edge_keys(self._job.json_path)
             accepted_bridge_entries = seam_mapping.load_accepted_bridge_debug_entries(self._job.json_path)
             result = seam_mapping.apply_seam_keys(
@@ -257,7 +253,7 @@ class UVSEAM_OT_predict_seams(bpy.types.Operator):
         self._obj = None
         self._prefs = None
         self._run_settings = None
-        self._topology_counts = None
+        self._exported_topology = None
 
         if cancelled:
             settings.last_run_summary = f'Prediction cancelled.{_cleanup_suffix(cleanup_errors)}'

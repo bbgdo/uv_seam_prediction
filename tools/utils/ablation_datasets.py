@@ -157,15 +157,6 @@ def load_filtered_meshcnn_dataset(path: str, resolution_tag: str) -> list:
     return filter_dataset_by_resolution(load_meshcnn_dataset(path), resolution_tag)
 
 
-def validate_dataset_roles(args: argparse.Namespace, experiment_names: list[str]) -> dict[str, list]:
-    return validate_dataset_roles_with_loaders(
-        args,
-        experiment_names,
-        load_gnn_dataset=load_filtered_dataset,
-        load_meshcnn_dataset_fn=load_filtered_meshcnn_dataset,
-    )
-
-
 def validate_dataset_roles_with_loaders(
     args: argparse.Namespace,
     experiment_names: list[str],

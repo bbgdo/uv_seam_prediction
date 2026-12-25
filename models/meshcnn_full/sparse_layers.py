@@ -101,8 +101,6 @@ class SparseMeshPool(nn.Module):
         self._last_debug = {
             'input_edges': int(x.shape[0]),
             'output_edges': int(pooled.shape[0]),
-            'successful_collapses': 0,
-            'rejected_collapses': 0,
         }
         return pooled
 

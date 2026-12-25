@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 from pathlib import Path
 
@@ -13,12 +12,14 @@ except ModuleNotFoundError:
 ensure_repo_root_on_path()
 
 from tools.utils.json_io import write_json  # noqa: E402
-from tools.utils.reeval_common import AGGREGATE_FILENAME, REEVAL_FILENAME  # noqa: E402
+from tools.utils.reeval_common import AGGREGATE_FILENAME, REEVAL_FILENAME, SavedRun  # noqa: E402
+from tools.utils.reeval_discovery import SUPPORTED_MODELS, discover_saved_runs, saved_model_name  # noqa: E402
 from tools.utils.reeval_gnn import discover_saved_gnn_runs, evaluate_saved_gnn_run, resolve_device  # noqa: E402
 from tools.utils.reeval_materialize import materialize_reeval_reports  # noqa: E402
 from tools.utils.reeval_meshcnn import discover_saved_meshcnn_runs, evaluate_saved_meshcnn_run  # noqa: E402
 from tools.utils.reeval_reporting import aggregate_reevaluations, load_reference_control_reevaluations  # noqa: E402
 from tools.utils.reeval_thresholds import (  # noqa: E402
+    MAX_THRESHOLD_DECIMALS,
     build_report_grid,
     compute_threshold_metrics_fast,
     exact_validation_threshold,
@@ -44,9 +45,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description='Offline reevaluate saved GraphSAGE, GATv2, and SparseMeshCNN checkpoints.')
     parser.add_argument(
         '--model',
-        choices=['auto', 'graphsage', 'gatv2', 'sparsemeshcnn'],
+        choices=('auto', *SUPPORTED_MODELS),
         default='auto',
-        help='model family to reevaluate; auto infers from saved configs',
+        help='model family to reevaluate; auto requires matching runs from one model family',
     )
     parser.add_argument('--runs-root', required=True, help='root directory containing experiment outputs')
     parser.add_argument('--splits-dir', default=None, help='directory containing frozen seed split JSON files')
@@ -72,8 +73,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument('--dry-run', action='store_true', help='show matching runs without running inference')
     args = parser.parse_args(argv)
-    if args.threshold_decimals < -1:
-        parser.error('--threshold-decimals must be -1 or non-negative')
+    if not -1 <= args.threshold_decimals <= MAX_THRESHOLD_DECIMALS:
+        parser.error(f'--threshold-decimals must be -1 or between 0 and {MAX_THRESHOLD_DECIMALS}')
     if args.materialize_only:
         args.materialize_reports = True
     if not args.materialize_only and not args.splits_dir:
@@ -81,41 +82,22 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return args
 
 
-def infer_model(args: argparse.Namespace) -> str:
-    if args.model != 'auto':
-        return args.model
-    for config_path in sorted(Path(args.runs_root).rglob('config.json')):
-        try:
-            with config_path.open(encoding='utf-8') as handle:
-                config = json.load(handle)
-        except (OSError, ValueError):
-            continue
-        if isinstance(config, dict):
-            if config.get('model') == 'sparsemeshcnn':
-                return 'sparsemeshcnn'
-            model_name = config.get('model_name')
-            if model_name in {'graphsage', 'gatv2'}:
-                return str(model_name)
-    root_name = Path(args.runs_root).name.lower()
-    if 'meshcnn' in root_name:
-        return 'sparsemeshcnn'
-    return 'graphsage'
-
-
 def threshold_decimals_arg(args: argparse.Namespace) -> int | None:
     return None if args.threshold_decimals == -1 else int(args.threshold_decimals)
 
 
-def discover_targets(args: argparse.Namespace):
-    model = infer_model(args)
-    if model == 'sparsemeshcnn':
-        return discover_saved_meshcnn_runs(args)
-    return discover_saved_gnn_runs(args)
+def discover_targets(args: argparse.Namespace) -> list[SavedRun]:
+    models = SUPPORTED_MODELS if args.model == 'auto' else (args.model,)
+    targets = discover_saved_runs(args, models)
+    matched_models = {saved_model_name(target.config) for target in targets}
+    if len(matched_models) > 1:
+        raise ValueError('matching runs use multiple model families; choose one with --model')
+    return targets
 
 
-def evaluate_target(target, *, args: argparse.Namespace, device, report_grid: list[float]) -> dict:
+def evaluate_target(target: SavedRun, *, args: argparse.Namespace, device, report_grid: list[float]) -> dict:
     threshold_decimals = threshold_decimals_arg(args)
-    model = infer_model(args)
+    model = saved_model_name(target.config)
     if model == 'sparsemeshcnn':
         return evaluate_saved_meshcnn_run(
             target,
@@ -144,7 +126,7 @@ def main(argv: list[str] | None = None) -> None:
             for target in targets:
                 print(
                     f"would evaluate: experiment={target.experiment or '-'} seed={target.seed} "
-                    f"model={infer_model(args)} run_dir={target.run_dir}"
+                    f"model={saved_model_name(target.config)} run_dir={target.run_dir}"
                 )
             return
 

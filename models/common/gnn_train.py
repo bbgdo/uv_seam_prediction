@@ -160,7 +160,7 @@ def train_gnn(args: argparse.Namespace) -> None:
             f"[{epoch_time:.1f}s]"
         )
 
-        if val_m['f1'] > best_val_f1:
+        if best_epoch == 0 or val_m['f1'] > best_val_f1:
             best_val_f1 = val_m['f1']
             best_epoch = epoch
             patience_ctr = 0
@@ -173,7 +173,7 @@ def train_gnn(args: argparse.Namespace) -> None:
                 break
 
     print(f"\nloading best weights from {save_path}")
-    model.load_state_dict(torch.load(save_path, map_location=device))
+    model.load_state_dict(torch.load(save_path, map_location=device, weights_only=True))
     test_loss, test_m = run_epoch(model, test, device, pos_weight, focal_gamma=config.focal_gamma)
 
     model.eval()

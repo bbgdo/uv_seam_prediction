@@ -31,7 +31,7 @@ from models.meshcnn_full.training_loop import (
     predict_logits_labels,
     run_epoch,
 )
-from models.utils.dataset import compute_pos_weight, load_split_json_metadata, split_dataset
+from models.utils.dataset import compute_pos_weight, filter_dataset_by_resolution, load_split_json_metadata, split_dataset
 from models.utils.metrics import edge_f1, threshold_sweep
 
 
@@ -62,6 +62,7 @@ def resolve_seed(args) -> int:
 def prepare_training_dataset(args):
     dataset_path = Path(args.dataset)
     dataset = load_meshcnn_dataset(dataset_path)
+    dataset = filter_dataset_by_resolution(dataset, args.resolution_tag)
     validate_dataset_tensors_cpu(dataset)
     print('[info] dataset tensors: cpu')
     manifest = load_manifest(dataset_path)

@@ -11,7 +11,7 @@ from models.common.gnn_config import GNNTrainConfig, replace_config
 def build_runtime_config(args: argparse.Namespace) -> GNNTrainConfig:
     definition = get_gnn_model(args.model)
     config = definition.train_config
-    aggr = 'mean' if args.model == 'graphsage' and getattr(args, 'mean_debug', False) else None
+    aggr = 'mean' if args.model == 'graphsage' and getattr(args, 'graphsage_mean', False) else None
     return replace_config(
         config,
         hidden_size=args.hidden,
@@ -21,7 +21,7 @@ def build_runtime_config(args: argparse.Namespace) -> GNNTrainConfig:
         focal_gamma=args.focal_gamma,
         epochs=args.epochs,
         patience=args.patience,
-        in_dim=args.in_dim,
+        in_dim=getattr(args, 'in_dim', None),
         dropout=args.dropout,
         weight_decay=getattr(args, 'weight_decay', None),
         heads=getattr(args, 'heads', None),

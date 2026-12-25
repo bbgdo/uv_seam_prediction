@@ -15,8 +15,6 @@ from models.meshcnn_full.mesh import MeshCNNSample
 from preprocessing.feature_registry import PAPER14_FEATURE_NAMES, resolve_feature_selection
 from tools import run_training
 from tools.run_feature_ablations import (
-    ALL_COMBINATORIAL_SUITE,
-    ALL_EXPERIMENT_SPECS,
     EXPERIMENT_SPECS,
     FULL_ABLATION_SUITE,
     THRESHOLD_05_PREFIX,
@@ -120,21 +118,14 @@ _EXPECTED_ORDER = [
     'sdf_dihedral', 'sdf_symmetry', 'sdf_density',
     'dihedral_symmetry', 'dihedral_density', 'symmetry_density',
 ]
+_FULL_FEATURE_CASE = 'ao_sdf_dihedral_symmetry_density'
+_TRAINING_SCRIPT = Path(__file__).resolve().parents[1] / 'tools' / 'run_training.py'
 
 
 class FeatureAblationRunnerTests(unittest.TestCase):
     def test_experiment_suite_structure(self):
-        self.assertEqual(len(EXPERIMENT_SPECS), 16)
-        self.assertEqual(len(ALL_EXPERIMENT_SPECS), 32)
-        self.assertIn('control14', EXPERIMENT_SPECS)
-        self.assertNotIn('full_custom', EXPERIMENT_SPECS)
-        self.assertNotIn('full_custom_sdf', EXPERIMENT_SPECS)
-        self.assertNotIn('ao_dihedral_symmetry', EXPERIMENT_SPECS)
-        self.assertNotIn('ao_density_sdf', EXPERIMENT_SPECS)
-        self.assertNotIn('ao_dihedral_symmetry_density_sdf', EXPERIMENT_SPECS)
-        self.assertIn('ao_dihedral_symmetry', ALL_EXPERIMENT_SPECS)
-        self.assertIn('ao_sdf_density', ALL_EXPERIMENT_SPECS)
-        self.assertIn('ao_sdf_dihedral_symmetry_density', ALL_EXPERIMENT_SPECS)
+        self.assertEqual(set(EXPERIMENT_SPECS), {*_EXPECTED_ORDER, _FULL_FEATURE_CASE})
+        self.assertEqual(EXPERIMENT_SPECS[_FULL_FEATURE_CASE].phase, 'combinatorial_5')
 
     def test_every_key_equals_spec_name(self):
         for key, spec in EXPERIMENT_SPECS.items():
@@ -146,14 +137,14 @@ class FeatureAblationRunnerTests(unittest.TestCase):
             self.assertEqual(spec.feature_group, expected, f"{name}: wrong feature_group")
 
     def test_experiment_order(self):
-        self.assertEqual(list(EXPERIMENT_SPECS.keys()), _EXPECTED_ORDER)
+        self.assertEqual(list(EXPERIMENT_SPECS), _EXPECTED_ORDER + [_FULL_FEATURE_CASE])
         self.assertEqual(list(FULL_ABLATION_SUITE), _EXPECTED_ORDER)
-        self.assertEqual(list(ALL_COMBINATORIAL_SUITE[:16]), _EXPECTED_ORDER)
 
     def test_experiment_name_to_feature_selection_mapping(self):
         control = experiment_feature_selection('control14')
         ao_dihedral = experiment_feature_selection('ao_dihedral')
         sdf_density = experiment_feature_selection('sdf_density')
+        full_features = experiment_feature_selection(_FULL_FEATURE_CASE)
 
         self.assertEqual(control.feature_group, 'paper14')
         self.assertEqual(control.feature_names, PAPER14_FEATURE_NAMES)
@@ -167,6 +158,8 @@ class FeatureAblationRunnerTests(unittest.TestCase):
         self.assertTrue(sdf_density.feature_flags.density)
         self.assertTrue(sdf_density.feature_flags.thickness_sdf)
         self.assertEqual(sdf_density.feature_names[-3:], ('density_mean', 'density_diff', 'thickness_sdf'))
+        self.assertEqual(full_features.feature_count, 21)
+        self.assertTrue(all(full_features.feature_flags.as_dict().values()))
 
     def test_endpoint_order_safety_checks(self):
         validate_gnn_dataset_metadata([_custom_data()], ['ao_dihedral'])
@@ -233,16 +226,14 @@ class FeatureAblationRunnerTests(unittest.TestCase):
         full_args = parse_args([
             '--model', 'graphsage',
             '--gnn-dataset', 'custom.pt',
-            '--combinatorial-suite', '1', '2', '3', '4', '5',
+            '--experiments', 'control14', _FULL_FEATURE_CASE,
             '--output-root', 'out',
         ])
-        self.assertEqual(len(full_args.experiments), 32)
-        self.assertIn('ao_sdf_dihedral_symmetry_density', full_args.experiments)
+        self.assertEqual(full_args.experiments, ['control14', _FULL_FEATURE_CASE])
 
         pairwise_args = parse_args([
             '--model', 'graphsage',
             '--gnn-dataset', 'custom.pt',
-            '--combinatorial-suite', '1', '2',
             '--output-root', 'out',
         ])
         self.assertEqual(pairwise_args.experiments, list(FULL_ABLATION_SUITE))
@@ -250,7 +241,6 @@ class FeatureAblationRunnerTests(unittest.TestCase):
         excluded_args = parse_args([
             '--model', 'gatv2',
             '--gnn-dataset', 'custom.pt',
-            '--combinatorial-suite', '2',
             '--exclude-case', 'ao_dihedral', 'ao_density',
             '--control14-run-dir', 'runs/control14',
             '--output-root', 'out',
@@ -351,6 +341,36 @@ class FeatureAblationRunnerTests(unittest.TestCase):
 
             self.assertEqual(payloads, {})
             self.assertTrue(split_path_for_seed(Path(args.splits_dir), 3).exists())
+
+    def test_explicit_full_feature_run_uses_all_toggles_and_writes_report(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dataset = [_custom_data(endpoint_order='fixed') for _ in range(4)]
+            for idx, graph in enumerate(dataset):
+                graph.file_path = f'mesh_{idx}.obj'
+            args = parse_args([
+                '--gnn-dataset', 'custom.pt', '--output-root', str(root), '--generate-splits',
+                '--experiments', _FULL_FEATURE_CASE,
+            ])
+
+            def fake_runner(command, *, check):
+                self.assertTrue(check)
+                self.assertEqual({item for item in command if item.startswith('--enable-')}, {
+                    '--enable-ao', '--enable-dihedral', '--enable-symmetry', '--enable-density',
+                    '--enable-thickness-sdf',
+                })
+                run_dir = Path(command[command.index('--run-dir') + 1])
+                write_json(run_dir / 'summary.json', _summary(33, 0.1, 0.5, 0.2, 0.4))
+
+            with mock.patch('tools.run_feature_ablations.load_filtered_dataset', return_value=dataset):
+                payloads = run_suite(args, runner=fake_runner)
+
+            case_dir = root / 'graphsage' / 'experiments' / _FULL_FEATURE_CASE
+            report = json.loads((case_dir / 'summary.json').read_text(encoding='utf-8'))
+            self.assertEqual(list(payloads), [_FULL_FEATURE_CASE])
+            self.assertEqual(report['phase'], 'combinatorial_5')
+            self.assertEqual(report['runs'][0]['status'], 'completed')
+            self.assertEqual(len(report['feature_names']), 21)
 
     def test_split_generation_and_validation_reuse_dataset_agnostic_files(self):
         with TemporaryDirectory() as tmp:
@@ -568,7 +588,7 @@ class FeatureAblationRunnerTests(unittest.TestCase):
         )
 
         self.assertEqual(custom_command, [
-            sys.executable, str(Path('tools') / 'run_training.py'),
+            sys.executable, str(_TRAINING_SCRIPT),
             '--model', 'graphsage',
             '--dataset', 'custom.pt',
             '--run-dir', str(Path('runs') / 'full'),
@@ -591,20 +611,28 @@ class FeatureAblationRunnerTests(unittest.TestCase):
         self.assertNotIn('--enable-ao', sdf_command)
         self.assertNotIn('--pos-weight', sdf_command)
 
-    def test_mean_options_forward_canonical_flag_to_training(self):
+    def test_graphsage_mean_is_forwarded_to_training(self):
         with TemporaryDirectory() as tmp:
-            for option in ('--mean_debug', '--graphsage-mean'):
-                with self.subTest(option=option):
-                    args = parse_args(['--gnn-dataset', 'custom.pt', '--output-root', tmp, option])
-                    self.assertTrue(args.mean_debug)
-                    runner = mock.Mock()
-                    with mock.patch('tools.utils.ablation_runner.collect_success_record'):
-                        run_experiment(args=args, spec=EXPERIMENT_SPECS['control14'], runner=runner)
+            args = parse_args(['--gnn-dataset', 'custom.pt', '--output-root', tmp, '--graphsage-mean'])
+            runner = mock.Mock()
+            with mock.patch('tools.utils.ablation_runner.collect_success_record'):
+                run_experiment(args=args, spec=EXPERIMENT_SPECS['control14'], runner=runner)
 
-                    runner.assert_called_once()
-                    command = runner.call_args.args[0]
-                    self.assertEqual(command[-1], '--graphsage-mean')
-                    self.assertTrue(run_training.parse_args(command[2:]).mean_debug)
+            runner.assert_called_once()
+            command = runner.call_args.args[0]
+            self.assertEqual(command[-1], '--graphsage-mean')
+            self.assertTrue(run_training.parse_args(command[2:]).graphsage_mean)
+
+    def test_ablation_cli_rejects_removed_or_inapplicable_options(self):
+        for argv in (
+            ['--model', 'gatv2', '--graphsage-mean'],
+            ['--mean_debug'],
+            ['--combinatorial-suite', '1', '2'],
+            ['--experiments', 'ao_sdf_dihedral'],
+            ['--experiments', 'ao_sdf_dihedral_symmetry'],
+        ):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit):
+                parse_args(['--output-root', 'out', *argv])
 
     def test_meshcnn_subprocess_command_construction(self):
         command = build_train_command(
@@ -621,7 +649,7 @@ class FeatureAblationRunnerTests(unittest.TestCase):
         )
 
         self.assertEqual(command, [
-            sys.executable, str(Path('tools') / 'run_training.py'),
+            sys.executable, str(_TRAINING_SCRIPT),
             '--model', 'sparsemeshcnn',
             '--dataset', 'meshcnn_superset.pt',
             '--run-dir', str(Path('out') / 'sparsemeshcnn' / 'experiments' / 'ao_sdf' / 'seed_7'),
@@ -809,7 +837,7 @@ class FeatureAblationRunnerTests(unittest.TestCase):
             records[0]['run_dir'],
             str(root / 'sparsemeshcnn' / 'experiments' / 'control14' / 'seed_1'),
         )
-        self.assertIn(str(Path('tools') / 'run_training.py'), commands[0])
+        self.assertIn(str(_TRAINING_SCRIPT), commands[0])
 
     def test_sparsemeshcnn_payload_reports_public_model_name(self):
         args = Namespace(

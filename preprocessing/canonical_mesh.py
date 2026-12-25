@@ -5,6 +5,11 @@ import trimesh
 
 from preprocessing.feature_registry import ResolvedFeatureSet
 from preprocessing.label_sources import EXACT_OBJ_LABEL_SOURCE
+from preprocessing.topology import CanonicalTopology, EdgeKey
+
+
+class EmptyMeshError(ValueError):
+    """The source has no vertices or triangular faces to process."""
 
 
 def resolve_endpoint_order(feature_group: str, endpoint_order: str) -> str:
@@ -14,34 +19,35 @@ def resolve_endpoint_order(feature_group: str, endpoint_order: str) -> str:
 
 
 def build_feature_mesh_from_topology(
-    topology,
+    topology: CanonicalTopology,
     empty_message: str = 'exact_obj requires a non-empty OBJ mesh',
 ) -> trimesh.Trimesh:
     vertices = np.asarray(topology.canonical_vertices, dtype=np.float64)
     faces = np.asarray([face.vertex_ids for face in topology.canonical_faces], dtype=np.int64)
     if len(vertices) == 0 or len(faces) == 0:
-        raise ValueError(empty_message)
+        raise EmptyMeshError(empty_message)
     return trimesh.Trimesh(vertices=vertices, faces=faces, process=False)
 
 
-def validate_exact_edge_order(unique_edges: np.ndarray, canonical_edges: tuple, file_path: Path) -> None:
+def canonical_edge_order_mismatch(
+    unique_edges: np.ndarray, canonical_edges: tuple[EdgeKey, ...]
+) -> str | None:
     expected_edges = np.asarray(canonical_edges, dtype=np.int64).reshape((-1, 2))
-    if np.array_equal(unique_edges, expected_edges):
-        return
+    if unique_edges.shape != expected_edges.shape:
+        return f'feature_edges shape={unique_edges.shape}, canonical_edges shape={expected_edges.shape}'
+    mismatch_rows = np.flatnonzero(np.any(unique_edges != expected_edges, axis=1))
+    if len(mismatch_rows):
+        idx = int(mismatch_rows[0])
+        return f'first mismatch at {idx}: feature={tuple(unique_edges[idx])}, canonical={tuple(expected_edges[idx])}'
+    return None
 
-    detail = ''
-    if unique_edges.shape == expected_edges.shape:
-        mismatch_rows = np.flatnonzero(np.any(unique_edges != expected_edges, axis=1))
-        if len(mismatch_rows) > 0:
-            idx = int(mismatch_rows[0])
-            detail = f'; first mismatch at {idx}: features={tuple(unique_edges[idx])}, topology={tuple(expected_edges[idx])}'
-    else:
-        detail = f'; features shape={unique_edges.shape}, topology shape={expected_edges.shape}'
 
-    raise ValueError(
-        f'{EXACT_OBJ_LABEL_SOURCE} edge order mismatch for {file_path.name}: '
-        f'feature_edges={len(unique_edges)}, topology_edges={len(expected_edges)}{detail}'
-    )
+def validate_exact_edge_order(
+    unique_edges: np.ndarray, canonical_edges: tuple[EdgeKey, ...], file_path: Path
+) -> None:
+    detail = canonical_edge_order_mismatch(unique_edges, canonical_edges)
+    if detail is not None:
+        raise ValueError(f'{EXACT_OBJ_LABEL_SOURCE} edge order mismatch for {file_path.name}: {detail}')
 
 
 def validated_edge_feature_names(

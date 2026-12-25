@@ -12,74 +12,14 @@ from models.meshcnn_full.training_data import load_manifest, slice_meshcnn_datas
 from models.meshcnn_full.training_loop import predict_logits_labels
 from models.utils.dataset import filter_dataset_by_resolution, load_split_json_metadata, split_dataset
 from preprocessing.feature_registry import resolve_feature_selection
-from tools.utils.ablation_splits import split_path_for_seed
 from tools.utils.json_io import read_json
 from tools.utils.reeval_common import SavedRun
+from tools.utils.reeval_discovery import discover_saved_runs
 from tools.utils.reeval_payloads import build_reevaluation_payload
-from tools.utils.reeval_gnn import infer_experiment, parse_seed
-
-
-def require_meshcnn_config(config: dict[str, Any], run_dir: Path) -> None:
-    if config.get('model') != 'sparsemeshcnn':
-        raise ValueError(f'{run_dir / "config.json"} is not a sparsemeshcnn config')
-    required = ['dataset', 'feature_metadata', 'model_config', 'seed']
-    missing = [key for key in required if config.get(key) is None]
-    if missing:
-        raise ValueError(f'{run_dir / "config.json"} missing required field(s): {", ".join(missing)}')
 
 
 def discover_saved_meshcnn_runs(args: Namespace) -> list[SavedRun]:
-    runs_root = Path(args.runs_root)
-    if not runs_root.exists():
-        raise ValueError(f'--runs-root does not exist: {runs_root}')
-    splits_dir = Path(args.splits_dir)
-    requested_experiments = set(args.experiments or [])
-    requested_seeds = {int(seed) for seed in args.seeds} if args.seeds else None
-    targets: list[SavedRun] = []
-
-    for checkpoint_path in sorted(runs_root.rglob('best_model.pth')):
-        run_dir = checkpoint_path.parent
-        experiment = infer_experiment(run_dir, runs_root)
-        if requested_experiments and experiment not in requested_experiments:
-            continue
-
-        config_path = run_dir / 'config.json'
-        summary_path = run_dir / 'summary.json'
-        if not config_path.exists():
-            raise ValueError(f'{run_dir} has best_model.pth but no config.json')
-        if not summary_path.exists():
-            raise ValueError(f'{run_dir} has best_model.pth but no summary.json')
-
-        config = read_json(config_path)
-        summary = read_json(summary_path)
-        if not isinstance(config, dict) or not isinstance(summary, dict):
-            raise ValueError(f'{run_dir} config.json and summary.json must contain objects')
-        require_meshcnn_config(config, run_dir)
-
-        seed = parse_seed(run_dir, config, summary)
-        if requested_seeds is not None and seed not in requested_seeds:
-            continue
-
-        split_path = split_path_for_seed(splits_dir, seed)
-        if not split_path.exists():
-            raise ValueError(f'missing frozen split JSON for seed {seed}: {split_path}')
-        dataset_path = Path(args.meshcnn_dataset or config['dataset'])
-        targets.append(SavedRun(
-            run_dir=run_dir,
-            checkpoint_path=checkpoint_path,
-            config_path=config_path,
-            summary_path=summary_path,
-            split_path=split_path,
-            dataset_path=dataset_path,
-            experiment=experiment,
-            seed=seed,
-            config=config,
-            summary=summary,
-        ))
-
-    if not targets:
-        raise ValueError('no matching SparseMeshCNN runs with best_model.pth were found')
-    return targets
+    return discover_saved_runs(args, ('sparsemeshcnn',))
 
 
 def meshcnn_feature_selection(config: dict[str, Any]):
@@ -96,10 +36,7 @@ def meshcnn_feature_selection(config: dict[str, Any]):
 
 
 def load_meshcnn_state(path: Path, device: torch.device) -> dict[str, torch.Tensor]:
-    try:
-        checkpoint = torch.load(path, map_location=device, weights_only=True)
-    except TypeError:
-        checkpoint = torch.load(path, map_location=device)
+    checkpoint = torch.load(path, map_location=device, weights_only=True)
     if isinstance(checkpoint, dict) and isinstance(checkpoint.get('model_state'), dict):
         return checkpoint['model_state']
     if isinstance(checkpoint, dict) and all(torch.is_tensor(value) for value in checkpoint.values()):

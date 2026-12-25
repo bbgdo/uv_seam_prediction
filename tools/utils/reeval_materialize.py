@@ -39,12 +39,17 @@ def load_reevaluation_rows(
     *,
     experiments: set[str] | None,
     seeds: set[int] | None,
+    model: str = 'auto',
 ) -> dict[str, list[dict[str, Any]]]:
     rows_by_experiment: dict[str, list[dict[str, Any]]] = {}
+    model_names: set[str] = set()
     for path in sorted(runs_root.rglob(REEVAL_FILENAME)):
         payload = read_json(path)
         if not isinstance(payload, dict) or payload.get('status') != 'completed':
             continue
+        model_family = payload.get('model_family')
+        if isinstance(model_family, dict) and isinstance(model_family.get('model_name'), str):
+            model_names.add(model_family['model_name'])
         identity = payload.get('run_identity') or {}
         experiment = identity.get('experiment')
         seed = identity.get('seed')
@@ -56,7 +61,11 @@ def load_reevaluation_rows(
             continue
         if seeds is not None and seed not in seeds:
             continue
+        # A copied run must update its own summary even if the JSON records its original location.
+        payload['run_identity'] = {**identity, 'run_dir': str(path.parent)}
         rows_by_experiment.setdefault(experiment, []).append(payload)
+    if len(model_names) > 1 or (model != 'auto' and model_names - {model}):
+        raise ValueError('report materialization requires a single-model --runs-root matching --model')
     if not rows_by_experiment:
         raise ValueError(f'no {REEVAL_FILENAME} files matched under {runs_root}')
     for experiment, rows in rows_by_experiment.items():
@@ -130,6 +139,7 @@ def materialize_reeval_reports(args: Namespace) -> None:
         runs_root,
         experiments=requested_experiments,
         seeds=requested_seeds,
+        model=getattr(args, 'model', 'auto'),
     )
     if getattr(args, 'dry_run', False):
         for experiment, rows in rows_by_experiment.items():

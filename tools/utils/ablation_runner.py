@@ -18,7 +18,7 @@ from .ablation_specs import (
 )
 
 
-TRAINING_SCRIPT = Path('tools') / 'run_training.py'
+TRAINING_SCRIPT = Path(__file__).resolve().parents[1] / 'run_training.py'
 
 
 def build_train_command(
@@ -33,7 +33,7 @@ def build_train_command(
     epochs: int,
     patience: int,
     model: str = 'graphsage',
-    mean_debug: bool = False,
+    graphsage_mean: bool = False,
 ) -> list[str]:
     if model not in ABLATION_MODELS:
         choices = ', '.join(ABLATION_MODELS)
@@ -74,7 +74,7 @@ def build_train_command(
         command.append('--enable-density')
     if spec.enable_thickness_sdf:
         command.append('--enable-thickness-sdf')
-    if mean_debug:
+    if graphsage_mean:
         command.append('--graphsage-mean')
     return command
 
@@ -121,7 +121,7 @@ def run_experiment(
             epochs=args.epochs,
             patience=args.patience,
             model=model,
-            mean_debug=getattr(args, 'mean_debug', False),
+            graphsage_mean=getattr(args, 'graphsage_mean', False),
         )
 
         print(

@@ -110,14 +110,6 @@ def build_slot_matrices(unique_edges: torch.Tensor, faces: torch.Tensor) -> tupl
     return tuple(_selector_from_pairs(rows, cols, edge_count) for rows, cols in zip(slot_rows, slot_cols))  # type: ignore[return-value]
 
 
-def build_line_adjacency(slot_mats: tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]) -> torch.Tensor:
-    edge_count = int(slot_mats[0].shape[0])
-    if edge_count == 0:
-        return _empty_sparse((0, 0), device=slot_mats[0].device)
-    merged = sum((slot.coalesce() for slot in slot_mats), _empty_sparse((edge_count, edge_count), device=slot_mats[0].device))
-    return _binarize_sparse_without_self_loops(merged)
-
-
 def _adjacency_sets(slot_mats: tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]) -> list[set[int]]:
     edge_count = int(slot_mats[0].shape[0])
     adjacency = [set() for _ in range(edge_count)]
@@ -230,9 +222,7 @@ def _coarse_slots(
 def coarsen_slot_matrices(
     slot_mats: tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor],
     target_edges: int,
-    vertices: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]]:
-    del vertices
     edge_count = int(slot_mats[0].shape[0])
     if edge_count <= 1 or target_edges >= edge_count:
         groups = [[idx] for idx in range(edge_count)]
@@ -272,29 +262,25 @@ def build_sparse_cache(
 ) -> dict[str, Any]:
     edge_count0 = int(sample.unique_edges.shape[0])
     slot_levels: list[list[torch.Tensor]] = []
-    line_adj_levels: list[torch.Tensor] = []
     pool_maps: list[torch.Tensor] = []
     unpool_maps: list[torch.Tensor] = []
     edge_counts: list[int] = [edge_count0]
 
     current_slots = build_slot_matrices(sample.unique_edges, sample.faces)
     slot_levels.append(list(current_slots))
-    line_adj_levels.append(build_line_adjacency(current_slots))
 
     for ratio in pool_ratios:
         current_edges = int(current_slots[0].shape[0])
         target_edges = int(math.ceil(edge_count0 * float(ratio)))
         target_edges = min(current_edges, max(int(min_edges_per_level), target_edges))
-        pool, unpool, current_slots = coarsen_slot_matrices(current_slots, target_edges, getattr(sample, 'vertices', None))
+        pool, unpool, current_slots = coarsen_slot_matrices(current_slots, target_edges)
         pool_maps.append(pool)
         unpool_maps.append(unpool)
         edge_counts.append(int(pool.shape[0]))
         slot_levels.append(list(current_slots))
-        line_adj_levels.append(build_line_adjacency(current_slots))
 
     cache: dict[str, Any] = {
         'slot_adj_levels': slot_levels,
-        'line_adj_levels': line_adj_levels,
         'pool_maps': pool_maps,
         'unpool_maps': unpool_maps,
         'edge_counts': edge_counts,
@@ -345,6 +331,9 @@ def get_or_build_sparse_cache(
     cache = getattr(sample, 'sparse_cache', None)
     if not isinstance(cache, dict) or cache.get('config') != expected:
         cache = build_sparse_cache(sample, pool_ratios=pool_ratios, min_edges_per_level=min_edges_per_level)
+    else:
+        # Older samples can carry merged adjacency that the model does not use.
+        cache.pop('line_adj_levels', None)
 
     assert_sparse_cache_cpu_only(cache)
     return cache

@@ -1,194 +1,100 @@
-import bpy
-import os
-import sys
+"""Batch-convert Blender-readable files to OBJ in a separate directory."""
+
+import argparse
 import shutil
+import sys
+from pathlib import Path
 
-EXPORT_CONFIG = {
-    'use_selection': True,
-    'use_mesh_modifiers': True,
-    'use_normals': True,
-    'use_uvs': True,
-    'use_triangles': False,
-    'use_materials': False,
-    'axis_forward': '-Z',
-    'axis_up': 'Y',
-}
+import bpy
 
-
-def reset_scene():
-    if bpy.context.active_object and bpy.context.active_object.mode != 'OBJECT':
-        bpy.ops.object.mode_set(mode='OBJECT')
-
-    bpy.ops.object.select_all(action='SELECT')
-    bpy.ops.object.delete()
-
-    for collection in [bpy.data.meshes, bpy.data.materials, bpy.data.textures, bpy.data.images, bpy.data.armatures,
-                       bpy.data.libraries, bpy.data.lights, bpy.data.cameras]:
-        for item in list(collection):
-            try:
-                collection.remove(item)
-            except Exception:
-                pass
+if __package__:
+    from .blender_obj import export_selected_obj, reset_scene
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from blender_obj import export_selected_obj, reset_scene
 
 
-def get_unique_filepath(directory, filename):
-    name, ext = os.path.splitext(filename)
-    counter = 1
-    new_filename = filename
-    while os.path.exists(os.path.join(directory, new_filename)):
-        new_filename = f"{name}_{counter}{ext}"
-        counter += 1
-    return os.path.join(directory, new_filename)
+SUPPORTED_SUFFIXES = {'.blend', '.dae', '.fbx', '.glb', '.gltf', '.obj'}
 
 
-def import_file(filepath):
-    ext = os.path.splitext(filepath)[1].lower()
-
-    if not os.path.exists(filepath):
-        print(f"CRITICAL: file not found: {filepath}")
-        return False
-
-    try:
-        if ext == '.fbx':
-            bpy.ops.import_scene.fbx(filepath=filepath)
-        elif ext == '.dae':
-            bpy.ops.wm.collada_import(filepath=filepath)
-        elif ext in ['.glb', '.gltf']:
-            bpy.ops.import_scene.gltf(filepath=filepath)
-        elif ext == '.blend':
-            with bpy.data.libraries.load(filepath) as (data_from, data_to):
-                data_to.objects = data_from.objects
-
-            found_objects = False
-            for obj in data_to.objects:
-                if obj is not None:
-                    bpy.context.collection.objects.link(obj)
-                    obj.make_local()
-                    found_objects = True
-
-            if not found_objects:
-                print(f"WARN: no objects in {filepath}")
-                return False
-        else:
-            return False
-        return True
-    except Exception as e:
-        print(f"FAIL: import {os.path.basename(filepath)}: {e}")
-        return False
-
-
-def export_obj_modern(out_path):
-    try:
-        bpy.ops.wm.obj_export(
-            filepath=out_path,
-            export_selected_objects=True,
-            apply_modifiers=EXPORT_CONFIG['use_mesh_modifiers'],
-            export_uv=EXPORT_CONFIG['use_uvs'],
-            export_normals=EXPORT_CONFIG['use_normals'],
-            export_triangulated_mesh=EXPORT_CONFIG['use_triangles'],
-            export_materials=False,
-            forward_axis='NEGATIVE_Z',
-            up_axis='Y'
-        )
-    except AttributeError:
-        # Blender < 4.0
-        bpy.ops.export_scene.obj(
-            filepath=out_path,
-            **EXPORT_CONFIG
-        )
-
-
-def process_directory(input_path_arg):
-    input_dir = os.path.abspath(input_path_arg)
-
-    if not os.path.exists(input_dir):
-        print(f"Error: Dir '{input_dir}' is not found.")
+def import_meshes(path: Path) -> None:
+    suffix = path.suffix.lower()
+    if suffix == '.blend':
+        with bpy.data.libraries.load(str(path)) as (source, destination):
+            destination.objects = source.objects
+        for obj in destination.objects:
+            if obj is not None:
+                bpy.context.collection.objects.link(obj)
         return
 
-    parent_dir = os.path.dirname(input_dir.rstrip(os.sep))
-    base_name = os.path.basename(input_dir.rstrip(os.sep))
-    output_dir = os.path.join(parent_dir, f"{base_name}_OBJ")
+    if suffix == '.dae':
+        operator = bpy.ops.wm.collada_import
+    elif suffix == '.fbx':
+        operator = bpy.ops.import_scene.fbx
+    else:
+        operator = bpy.ops.import_scene.gltf
+    if 'FINISHED' not in operator(filepath=str(path)):
+        raise RuntimeError('Blender cancelled the import')
 
-    if not os.path.exists(output_dir):
-        os.makedirs(output_dir)
 
-    already_obj_dir = os.path.join(output_dir, "already_obj")
-    if not os.path.exists(already_obj_dir):
-        os.makedirs(already_obj_dir)
+def _unused_obj_path(directory: Path, stem: str) -> Path:
+    target = directory / f'{stem}.obj'
+    counter = 1
+    while target.exists():
+        target = directory / f'{stem}_{counter}.obj'
+        counter += 1
+    return target
 
-    valid_extensions = {'.fbx', '.dae', '.glb', '.gltf', '.blend', '.obj'}
-    files = [f for f in os.listdir(input_dir) if os.path.splitext(f)[1].lower() in valid_extensions]
 
-    print("\n=== Starting ===")
-    print(f"Input dir: {input_dir}")
-    print(f"Export dir: {output_dir}")
-    print(f"Found files: {len(files)}")
-    print("======================\n")
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('input_dir', type=Path)
+    parser.add_argument('--out', type=Path, help='output directory (default: <input_dir>_OBJ)')
+    parser.add_argument('--triangulate', action='store_true', help='triangulate meshes exported by Blender')
+    argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
+    args = parser.parse_args(argv)
+    input_dir = args.input_dir.resolve()
+    if not input_dir.is_dir():
+        parser.error(f'directory not found: {input_dir}')
+    output_dir = (args.out or input_dir.with_name(f'{input_dir.name}_OBJ')).resolve()
+    if output_dir == input_dir:
+        parser.error('--out must be separate from the input directory')
 
-    success_count = 0
-    fail_count = 0
-    copied_count = 0
+    files = sorted(p for p in input_dir.iterdir() if p.is_file() and p.suffix.lower() in SUPPORTED_SUFFIXES)
+    if not files:
+        parser.error(f'no supported files in {input_dir}')
+    output_dir.mkdir(parents=True, exist_ok=True)
 
-    for f in files:
-        full_path = os.path.join(input_dir, f)
-        filename_only = os.path.splitext(f)[0]
-        ext = os.path.splitext(f)[1].lower()
+    converted = copied = failed = 0
+    for path in files:
+        try:
+            if path.suffix.lower() == '.obj':
+                existing_objs = output_dir / 'already_obj'
+                existing_objs.mkdir(exist_ok=True)
+                shutil.copy2(path, existing_objs / path.name)
+                copied += 1
+                continue
 
-        if ext == '.obj':
-            sys.stdout.write(f"Copying OBJ: {f} ... ")
-            try:
-                destination = os.path.join(already_obj_dir, f)
-                shutil.copy2(full_path, destination)
-                print("COPIED")
-                copied_count += 1
-            except Exception as e:
-                print(f"ERROR COPYING: {e}")
-                fail_count += 1
-            continue
-
-        sys.stdout.write(f"Converting: {f} ... ")
-        sys.stdout.flush()
-
-        reset_scene()
-
-        if import_file(full_path):
+            reset_scene()
+            import_meshes(path)
             bpy.ops.object.select_all(action='SELECT')
-
             for obj in bpy.context.selected_objects:
                 if obj.type != 'MESH':
                     obj.select_set(False)
+            if not bpy.context.selected_objects:
+                raise RuntimeError('no mesh objects found')
+            target = _unused_obj_path(output_dir, path.stem)
+            export_selected_obj(target, triangulate=args.triangulate)
+            print(f'{path.name} -> {target.name}')
+            converted += 1
+        except (OSError, RuntimeError, AttributeError) as exc:
+            print(f'{path.name}: {exc}', file=sys.stderr)
+            failed += 1
 
-            if bpy.context.selected_objects:
-                target_file = f"{filename_only}.obj"
-                out_path = get_unique_filepath(output_dir, target_file)
+    print(f'Converted {converted}, copied {copied}, failed {failed} -> {output_dir}')
+    if failed:
+        raise RuntimeError(f'{failed} file(s) could not be processed')
 
-                try:
-                    export_obj_modern(out_path)
-                    print("OK")
-                    success_count += 1
-                except Exception as e:
-                    print(f"FAIL (Export): {e}")
-                    fail_count += 1
-            else:
-                print("FAIL (No meshes found)")
-                fail_count += 1
-        else:
-            print("FAIL (Import)")
-            fail_count += 1
 
-    print("\n=== Finished ===")
-    print(f"Converted: {success_count}")
-    print(f"Copied (already OBJ): {copied_count}")
-    print(f"Failed: {fail_count}")
-
-if __name__ == "__main__":
-    argv = sys.argv
-    if "--" in argv:
-        argv = argv[argv.index("--") + 1:]
-        if len(argv) >= 1:
-            target = argv[0].strip('"').strip("'")
-            process_directory(target)
-        else:
-            print("Error: input dir is not specified.")
-    else:
-        print("Error: use '--' as prefix for input dir argument.")
+if __name__ == '__main__':
+    main()

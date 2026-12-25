@@ -22,9 +22,10 @@ BASELINE_EXPERIMENT = 'control14'
 PHASE_BASELINE = 'base_baseline'
 PHASE_ADD_ONE = 'add_one_in'
 PHASE_PAIRWISE = 'pairwise_combinations'
+# Retain the phase identifier used by the archived full-feature comparisons.
+PHASE_FULL = 'combinatorial_5'
+EXPERIMENT_PHASES = (PHASE_BASELINE, PHASE_ADD_ONE, PHASE_PAIRWISE, PHASE_FULL)
 FEATURE_TOKENS = ('ao', 'sdf', 'dihedral', 'symmetry', 'density')
-DEFAULT_COMBINATORIAL_COUNTS = (1, 2)
-VALID_COMBINATORIAL_COUNTS = tuple(range(1, len(FEATURE_TOKENS) + 1))
 FLAG_BY_TOKEN = {
     'ao': 'enable_ao',
     'sdf': 'enable_thickness_sdf',
@@ -32,7 +33,6 @@ FLAG_BY_TOKEN = {
     'symmetry': 'enable_symmetry',
     'density': 'enable_density',
 }
-PAIRWISE_SEARCH_EXPERIMENTS_PER_ARCHITECTURE = 16
 DEFAULT_SEED = 33
 DEFAULT_EPOCHS = 60
 DEFAULT_PATIENCE = 15
@@ -41,15 +41,7 @@ SPARSE_MESHCNN_MODEL = 'sparsemeshcnn'
 ABLATION_MODELS = (*GNN_MODELS, SPARSE_MESHCNN_MODEL)
 
 
-def _phase_for_custom_feature_count(count: int) -> str:
-    if count == 1:
-        return PHASE_ADD_ONE
-    if count == 2:
-        return PHASE_PAIRWISE
-    return f'combinatorial_{count}'
-
-
-def _build_experiment_specs(custom_feature_counts: tuple[int, ...]) -> dict[str, ExperimentSpec]:
+def _build_experiment_specs() -> dict[str, ExperimentSpec]:
     specs: dict[str, ExperimentSpec] = {
         BASELINE_EXPERIMENT: ExperimentSpec(
             name=BASELINE_EXPERIMENT,
@@ -57,39 +49,27 @@ def _build_experiment_specs(custom_feature_counts: tuple[int, ...]) -> dict[str,
             phase=PHASE_BASELINE,
         ),
     }
-    for size in sorted(set(custom_feature_counts)):
+    for size, phase in ((1, PHASE_ADD_ONE), (2, PHASE_PAIRWISE), (len(FEATURE_TOKENS), PHASE_FULL)):
         for combo in itertools.combinations(FEATURE_TOKENS, size):
             name = '_'.join(combo)
             specs[name] = ExperimentSpec(
                 name=name,
                 feature_group='custom',
-                phase=_phase_for_custom_feature_count(size),
+                phase=phase,
                 **{FLAG_BY_TOKEN[token]: True for token in combo},
             )
     return specs
 
 
-EXPERIMENT_SPECS: dict[str, ExperimentSpec] = _build_experiment_specs(DEFAULT_COMBINATORIAL_COUNTS)
-ALL_EXPERIMENT_SPECS: dict[str, ExperimentSpec] = _build_experiment_specs(VALID_COMBINATORIAL_COUNTS)
-FULL_ABLATION_SUITE = tuple(EXPERIMENT_SPECS)
-ALL_COMBINATORIAL_SUITE = tuple(ALL_EXPERIMENT_SPECS)
-if len(FULL_ABLATION_SUITE) != PAIRWISE_SEARCH_EXPERIMENTS_PER_ARCHITECTURE:
-    raise RuntimeError('Pairwise Feature Search must define 16 experiments per architecture')
-
-
-def combinatorial_suite(feature_counts: list[int] | tuple[int, ...]) -> list[str]:
-    invalid = sorted(set(feature_counts) - set(VALID_COMBINATORIAL_COUNTS))
-    if invalid:
-        choices = ', '.join(str(value) for value in VALID_COMBINATORIAL_COUNTS)
-        raise ValueError(f"invalid custom feature count(s) {invalid}; choose from: {choices}")
-    return list(_build_experiment_specs(tuple(feature_counts)))
+EXPERIMENT_SPECS = _build_experiment_specs()
+FULL_ABLATION_SUITE = tuple(name for name, spec in EXPERIMENT_SPECS.items() if spec.phase != PHASE_FULL)
 
 
 def get_experiment_spec(name: str) -> ExperimentSpec:
     try:
-        return ALL_EXPERIMENT_SPECS[name]
+        return EXPERIMENT_SPECS[name]
     except KeyError as exc:
-        choices = ', '.join(ALL_EXPERIMENT_SPECS)
+        choices = ', '.join(EXPERIMENT_SPECS)
         raise ValueError(f"unknown experiment {name!r}; choose one of: {choices}") from exc
 
 

@@ -33,7 +33,6 @@ def _fill_gnn_defaults(args: argparse.Namespace) -> argparse.Namespace:
         'num_layers': config.num_layers,
         'dropout': config.dropout,
         'patience': config.patience,
-        'in_dim': config.in_dim,
         'pos_weight': config.pos_weight,
         'focal_gamma': config.focal_gamma,
         'dataset': 'dataset_dual.pt',
@@ -92,7 +91,7 @@ def fill_training_defaults(args: argparse.Namespace) -> argparse.Namespace:
         'enable_symmetry': False,
         'enable_density': False,
         'enable_thickness_sdf': False,
-        'mean_debug': False,
+        'graphsage_mean': False,
     }
     for key, value in shared_defaults.items():
         if not hasattr(args, key) or getattr(args, key) is None:
@@ -142,20 +141,17 @@ def build_parser(
     parser.add_argument('--enable-symmetry', action='store_true')
     parser.add_argument('--enable-density', action='store_true')
     parser.add_argument('--enable-thickness-sdf', action='store_true')
-    parser.add_argument(
-        '--graphsage-mean', '--mean_debug',
-        dest='mean_debug',
-        action='store_true',
-        help='use mean aggregation for GraphSAGE (default: LSTM)',
-    )
-
     if include_gnn_options:
         parser.add_argument('--num-layers', type=int, default=None)
-        parser.add_argument('--in-dim', type=int, default=None)
     if include_gatv2_options:
         parser.add_argument('--heads', type=int, default=None)
     if include_graphsage_options:
         parser.add_argument('--skip-connections', choices=['hidden', 'all', 'none'], default=None)
+        parser.add_argument(
+            '--graphsage-mean',
+            action='store_true',
+            help='use mean aggregation for GraphSAGE (default: LSTM)',
+        )
 
     parser.add_argument('--weight-decay', type=float, default=None)
 
@@ -172,17 +168,17 @@ def parse_args(
     description: str = 'Train a UV-seam prediction model.',
     include_model_arg: bool = True,
 ) -> argparse.Namespace:
-    args = build_parser(model_choices, description, include_model_arg).parse_args(argv)
-    return _normalize_namespace(args, model_choices)
-
-
-def train_graph_model(args: argparse.Namespace) -> None:
-    train_gnn(args)
+    parser = build_parser(model_choices, description, include_model_arg)
+    args = parser.parse_args(argv)
+    try:
+        return _normalize_namespace(args, model_choices)
+    except ValueError as exc:
+        parser.error(str(exc))
 
 
 def train_model(args: argparse.Namespace) -> None:
     if args.model in GNN_MODELS:
-        train_graph_model(args)
+        train_gnn(args)
         return
     if args.model == 'sparsemeshcnn':
         train_sparsemeshcnn(args)
@@ -198,6 +194,8 @@ def _normalize_namespace(
         args.model = _default_model(model_choices)
     if args.model not in model_choices:
         raise ValueError(f'unsupported model for this entrypoint: {args.model}')
+    if getattr(args, 'graphsage_mean', False) and args.model != 'graphsage':
+        raise ValueError('--graphsage-mean requires --model graphsage')
     return fill_training_defaults(args)
 
 

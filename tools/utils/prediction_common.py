@@ -8,7 +8,7 @@ from typing import Any
 
 MODEL_TYPES = ('auto', 'gatv2', 'graphsage', 'sparsemeshcnn')
 FEATURE_BUNDLES = ('auto', 'paper14', 'custom')
-MODEL_NAME_ALIASES = {
+ARTIFACT_MODEL_NAME_ALIASES = {
     'gatv2': 'gatv2',
     'dualgatv2': 'gatv2',
     'dual_gatv2': 'gatv2',
@@ -16,8 +16,6 @@ MODEL_NAME_ALIASES = {
     'dualgraphsage': 'graphsage',
     'dual_graphsage': 'graphsage',
     'sparsemeshcnn': 'sparsemeshcnn',
-}
-LEGACY_ARTIFACT_MODEL_NAME_ALIASES = {
     'meshcnn': 'sparsemeshcnn',
     'meshcnn_full': 'sparsemeshcnn',
     'sparse_meshcnn': 'sparsemeshcnn',
@@ -50,18 +48,11 @@ def normalize_cli_model_type(value: str) -> str:
     return normalized
 
 
-def normalize_model_name(value: Any) -> str | None:
-    normalized = normalize_metadata_name(value)
-    if normalized is None:
-        return None
-    return MODEL_NAME_ALIASES.get(normalized)
-
-
 def normalize_artifact_model_name(value: Any) -> str | None:
     normalized = normalize_metadata_name(value)
     if normalized is None:
         return None
-    return MODEL_NAME_ALIASES.get(normalized) or LEGACY_ARTIFACT_MODEL_NAME_ALIASES.get(normalized)
+    return ARTIFACT_MODEL_NAME_ALIASES.get(normalized)
 
 
 def load_json_object(path: Path, label: str) -> dict[str, Any]:

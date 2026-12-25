@@ -2064,11 +2064,20 @@ class UVSeamPredictorSmokeTests(unittest.TestCase):
 
     def test_topology_change_guard_blocks_stale_application(self):
         validation = load_module('uvsp_validation_smoke', ADDON_DIR / 'validation.py')
-        obj = FakeObject(FakeMesh(edges=[(0, 1), (1, 2)], vertex_count=3))
+        edges = [(0, 1), (1, 2), (0, 2)]
+        obj = FakeObject(FakeMesh(edges=edges, vertex_count=4, polygons=[(0, 1, 2)]))
+        original = validation.mesh_topology(obj.data)
+        obj.data.edges[0].use_seam = True
+        validation.require_unchanged_topology(obj, original)
 
-        validation.require_unchanged_topology(obj, (3, 2))
-        with self.assertRaisesRegex(ValueError, 'Mesh topology changed'):
-            validation.require_unchanged_topology(obj, (3, 1))
+        for mesh in (
+            FakeMesh(edges=edges[:2], vertex_count=4),
+            FakeMesh(edges=[(0, 3), (1, 2), (0, 2)], vertex_count=4, polygons=[(0, 1, 2)]),
+            FakeMesh(edges=edges, vertex_count=4, polygons=[(0, 2, 1)]),
+        ):
+            obj.data = mesh
+            with self.assertRaisesRegex(ValueError, 'Mesh topology changed'):
+                validation.require_unchanged_topology(obj, original)
 
     def test_weights_path_is_scene_level_not_preferences_level(self):
         prefs_source = read_addon_file('prefs.py')

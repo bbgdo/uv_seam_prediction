@@ -6,8 +6,6 @@ import numpy as np
 import torch
 from torch_geometric.data import Data
 
-import trimesh
-
 try:
     from preprocessing._bootstrap import ensure_repo_root_on_path
 except ModuleNotFoundError:
@@ -15,63 +13,34 @@ except ModuleNotFoundError:
 
 ensure_repo_root_on_path()
 
-from preprocessing.canonical_mesh import (  # noqa: E402
-    build_feature_mesh_from_topology,
-    resolve_endpoint_order,
-    validate_exact_edge_order,
-    validated_edge_feature_names,
-)
-from preprocessing.compute_features import ENDPOINT_ORDERS, compute_edge_features_for_selection  # noqa: E402
-from preprocessing.feature_registry import FEATURE_GROUP_NAMES, ResolvedFeatureSet, resolve_feature_selection  # noqa: E402
+from preprocessing.canonical_mesh import resolve_endpoint_order  # noqa: E402
+from preprocessing.compute_features import add_feature_arguments, feature_selection_from_args  # noqa: E402
+from preprocessing.feature_registry import ResolvedFeatureSet, resolve_feature_selection  # noqa: E402
 from preprocessing.label_sources import EXACT_OBJ_LABEL_SOURCE  # noqa: E402
-from preprocessing.obj_parser import parse_obj  # noqa: E402
-from preprocessing.seam_labels import extract_seam_truth  # noqa: E402
-from preprocessing.topology import WeldConfig, build_topology  # noqa: E402
+from preprocessing.labeled_mesh import load_labeled_mesh, manifest_path_for_dataset  # noqa: E402
 
 EXACT_DATASET_OUTPUT = 'dataset_v2_exact_labels.pt'
 
 
-def resolve_feature_cli_selection(
-    feature_group: str = 'paper14',
-    enable_ao: bool = False,
-    enable_dihedral: bool = False,
-    enable_symmetry: bool = False,
-    enable_density: bool = False,
-    enable_thickness_sdf: bool = False,
-) -> ResolvedFeatureSet:
-    return resolve_feature_selection(
-        feature_group,
-        enable_ao=enable_ao,
-        enable_dihedral=enable_dihedral,
-        enable_symmetry=enable_symmetry,
-        enable_density=enable_density,
-        enable_thickness_sdf=enable_thickness_sdf,
-    )
-
-
-def _build_graph_data(
-    mesh: trimesh.Trimesh,
-    vertices: np.ndarray,
-    faces: np.ndarray,
-    edge_features: np.ndarray,
-    unique_edges: np.ndarray,
-    labels: np.ndarray,
+def _process_mesh_exact_obj(
     file_path: Path,
     feature_selection: ResolvedFeatureSet,
     endpoint_order: str,
+    endpoint_seed: int,
 ) -> Data:
-    feature_names = validated_edge_feature_names(feature_selection, edge_features, file_path)
-    vert_nrms = np.asarray(mesh.vertex_normals, dtype=np.float32)
-    x = torch.from_numpy(np.concatenate([vertices, vert_nrms], axis=1))
+    labeled = load_labeled_mesh(file_path, feature_selection, endpoint_order, endpoint_seed)
+    vertices = np.asarray(labeled.mesh.vertices, dtype=np.float32)
+    normals = np.asarray(labeled.mesh.vertex_normals, dtype=np.float32)
+    x = torch.from_numpy(np.concatenate([vertices, normals], axis=1))
 
-    vi_idx = unique_edges[:, 0]
-    vj_idx = unique_edges[:, 1]
+    vi_idx = labeled.unique_edges[:, 0]
+    vj_idx = labeled.unique_edges[:, 1]
 
     src = np.concatenate([vi_idx, vj_idx])
     dst = np.concatenate([vj_idx, vi_idx])
     edge_index = torch.from_numpy(np.stack([src, dst], axis=0).astype(np.int64))
-    edge_attr = torch.from_numpy(np.tile(edge_features, (2, 1)))
-    y = torch.from_numpy(np.tile(labels.astype(np.float32), 2))
+    edge_attr = torch.from_numpy(np.tile(labeled.edge_features, (2, 1)))
+    y = torch.from_numpy(np.tile(labeled.edge_labels, 2))
 
     data = Data(
         x=x,
@@ -80,26 +49,25 @@ def _build_graph_data(
         y=y,
         num_nodes=len(vertices),
     )
-    data.faces = torch.from_numpy(faces)
+    data.faces = torch.from_numpy(np.asarray(labeled.mesh.faces, dtype=np.int64))
     data.file_path = str(file_path)
     data.label_source = EXACT_OBJ_LABEL_SOURCE
     data.feature_group = feature_selection.feature_group
-    data.feature_names = feature_names
+    data.feature_names = labeled.feature_names
     data.feature_flags = feature_selection.feature_flags.as_dict()
     if feature_selection.density_config is not None:
         data.density_config = dict(feature_selection.density_config)
     data.endpoint_order = endpoint_order
-    data.unique_edges = torch.from_numpy(unique_edges.astype(np.int64))
+    data.unique_edges = torch.from_numpy(labeled.unique_edges.astype(np.int64))
     data.graph_format = 'primal_mesh_graph'
+    data.seam_edge_count = labeled.seam_audit.seam_edges
+    data.boundary_edge_count = labeled.seam_audit.boundary_edges
+    data.weld_mode = labeled.weld_mode
     return data
 
 
 def resolve_output_path(output: str | None) -> Path:
     return Path(output) if output is not None else Path(EXACT_DATASET_OUTPUT)
-
-
-def manifest_path_for_dataset(dataset_path: Path) -> Path:
-    return dataset_path.with_name(f'{dataset_path.stem}_manifest.json')
 
 
 def _unique_edge_count(data: Data) -> int:
@@ -278,52 +246,6 @@ def write_dataset_manifest(dataset: list[Data], dataset_path: Path) -> Path:
     return manifest_path
 
 
-def _process_mesh_exact_obj(
-    file_path: Path,
-    feature_selection: ResolvedFeatureSet,
-    endpoint_order: str,
-    endpoint_seed: int,
-) -> Data:
-    obj_mesh = parse_obj(file_path)
-    topology = build_topology(obj_mesh, WeldConfig.exact())
-    seam_truth = extract_seam_truth(topology)
-    if seam_truth.audit.missing_uv_occurrences:
-        raise ValueError(
-            f'{EXACT_OBJ_LABEL_SOURCE} requires vt indices for every face corner; '
-            f'missing occurrences={seam_truth.audit.missing_uv_occurrences}'
-        )
-    feature_mesh = build_feature_mesh_from_topology(topology)
-
-    edge_features, unique_edges, _ = compute_edge_features_for_selection(
-        feature_mesh,
-        feature_selection,
-        endpoint_order=endpoint_order,
-        rng_seed=endpoint_seed,
-    )
-    validate_exact_edge_order(unique_edges, topology.canonical_edges, file_path)
-
-    labels = np.array(
-        [1.0 if seam_truth.seam_map[(int(e[0]), int(e[1]))] else 0.0 for e in unique_edges],
-        dtype=np.float32,
-    )
-
-    data = _build_graph_data(
-        mesh=feature_mesh,
-        vertices=np.asarray(feature_mesh.vertices, dtype=np.float32),
-        faces=np.asarray(feature_mesh.faces, dtype=np.int64),
-        edge_features=edge_features,
-        unique_edges=unique_edges,
-        labels=labels,
-        file_path=file_path,
-        feature_selection=feature_selection,
-        endpoint_order=endpoint_order,
-    )
-    data.seam_edge_count = int(seam_truth.audit.seam_edges)
-    data.boundary_edge_count = int(seam_truth.audit.boundary_edges)
-    data.weld_mode = topology.weld_audit.mode
-    return data
-
-
 def process_mesh(
     file_path: str | Path,
     feature_group: str = 'paper14',
@@ -334,9 +256,9 @@ def process_mesh(
     enable_thickness_sdf: bool = False,
     endpoint_order: str = 'auto',
     endpoint_seed: int = 42,
-) -> Data | None:
+) -> Data:
     file_path = Path(file_path)
-    feature_selection = resolve_feature_cli_selection(
+    feature_selection = resolve_feature_selection(
         feature_group=feature_group,
         enable_ao=enable_ao,
         enable_dihedral=enable_dihedral,
@@ -387,24 +309,10 @@ def main(argv: list[str] | None = None) -> None:
         help='Output path when --save is set; exact_obj defaults to dataset_v2_exact_labels.pt',
     )
     parser.add_argument('--overwrite', action='store_true', help='Replace an existing output file')
-    parser.add_argument('--feature-group', choices=FEATURE_GROUP_NAMES, default='paper14')
-    parser.add_argument('--enable-ao', action='store_true', help='Enable AO endpoint features for custom group')
-    parser.add_argument('--enable-dihedral', action='store_true', help='Enable signed dihedral for custom group')
-    parser.add_argument('--enable-symmetry', action='store_true', help='Enable symmetry distance for custom group')
-    parser.add_argument('--enable-density', action='store_true', help='Enable topology-local relative density for custom group')
-    parser.add_argument('--enable-thickness-sdf', action='store_true', help='Enable inward ray thickness for custom group')
-    parser.add_argument('--endpoint-order', choices=('auto', *ENDPOINT_ORDERS), default='auto')
-    parser.add_argument('--endpoint-seed', type=int, default=42)
+    add_feature_arguments(parser)
     args = parser.parse_args(argv)
     try:
-        feature_selection = resolve_feature_cli_selection(
-            feature_group=args.feature_group,
-            enable_ao=args.enable_ao,
-            enable_dihedral=args.enable_dihedral,
-            enable_symmetry=args.enable_symmetry,
-            enable_density=args.enable_density,
-            enable_thickness_sdf=args.enable_thickness_sdf,
-        )
+        feature_selection = feature_selection_from_args(args)
     except ValueError as exc:
         parser.error(str(exc))
     endpoint_order = resolve_endpoint_order(feature_selection.feature_group, args.endpoint_order)
@@ -431,24 +339,9 @@ def main(argv: list[str] | None = None) -> None:
 
     dataset: list[Data] = []
     outliers: list[str] = []
-    failed = 0
-
     for obj_file in selected_obj_files:
         print(f"processing: {obj_file.name} ...", end=" ", flush=True)
-        data = process_mesh(
-            obj_file,
-            feature_group=args.feature_group,
-            enable_ao=args.enable_ao,
-            enable_dihedral=args.enable_dihedral,
-            enable_symmetry=args.enable_symmetry,
-            enable_density=args.enable_density,
-            enable_thickness_sdf=args.enable_thickness_sdf,
-            endpoint_order=endpoint_order,
-            endpoint_seed=args.endpoint_seed,
-        )
-        if data is None:
-            failed += 1
-            continue
+        data = _process_mesh_exact_obj(obj_file, feature_selection, endpoint_order, args.endpoint_seed)
         print("ok")
         if data.y.sum().item() == 0:
             outliers.append(obj_file.name)
@@ -495,9 +388,6 @@ def main(argv: list[str] | None = None) -> None:
         for name in outliers:
             print(f"    - {name}")
         print(f"{'!'*60}")
-
-    if failed:
-        print(f"\n[warning] {failed} file(s) failed to load.")
 
     print("\ndone.")
 

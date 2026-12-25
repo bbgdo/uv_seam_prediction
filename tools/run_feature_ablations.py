@@ -37,27 +37,19 @@ from tools.utils.ablation_splits import (  # noqa: E402
     validate_split_files,
 )
 from tools.utils.ablation_specs import (  # noqa: E402
-    ALL_COMBINATORIAL_SUITE,
-    ALL_EXPERIMENT_SPECS,
     ABLATION_MODELS,
     DEFAULT_EPOCHS,
     DEFAULT_PATIENCE,
     DEFAULT_SEED,
+    EXPERIMENT_PHASES,
     EXPERIMENT_SPECS,
     FULL_ABLATION_SUITE,
-    PHASE_ADD_ONE,
-    PHASE_BASELINE,
-    PHASE_PAIRWISE,
-    VALID_COMBINATORIAL_COUNTS,
-    combinatorial_suite,
     experiment_feature_selection,
     get_experiment_spec,
     validate_experiment_selection,
 )
 
 __all__ = [
-    'ALL_COMBINATORIAL_SUITE',
-    'ALL_EXPERIMENT_SPECS',
     'EXPERIMENT_SPECS',
     'FULL_ABLATION_SUITE',
     'THRESHOLD_05_PREFIX',
@@ -126,27 +118,12 @@ def run_suite(args: argparse.Namespace, runner=subprocess.run) -> dict[str, dict
     output_root.mkdir(parents=True, exist_ok=True)
     payloads = load_existing_suite_payloads(output_root)
     print(f"{args.model}: feature ablation suite has {len(experiment_names)} experiments per architecture")
-    phases = (PHASE_BASELINE, PHASE_ADD_ONE, PHASE_PAIRWISE)
-    for phase in phases:
+    for phase in EXPERIMENT_PHASES:
         phase_names = [name for name in experiment_names if get_experiment_spec(name).phase == phase]
         if not phase_names:
             continue
         print(f"{args.model}: phase {phase} ({len(phase_names)} experiments)")
         for name in phase_names:
-            spec = get_experiment_spec(name)
-            records = run_experiment(args=args, spec=spec, runner=runner)
-            payload = build_experiment_payload(args=args, spec=spec, records=records)
-            payloads[name] = payload
-            write_experiment_reports(output_root / 'experiments' / name, payload)
-            print_experiment_result(name, records)
-            if any(record['status'] == 'failed' for record in records) and not args.keep_going:
-                write_suite_reports(output_root, payloads)
-                return payloads
-
-    extra_names = [name for name in experiment_names if get_experiment_spec(name).phase not in phases]
-    if extra_names:
-        print(f"{args.model}: phase combinatorial ({len(extra_names)} experiments)")
-        for name in extra_names:
             spec = get_experiment_spec(name)
             records = run_experiment(args=args, spec=spec, runner=runner)
             payload = build_experiment_payload(args=args, spec=spec, records=records)
@@ -166,8 +143,7 @@ def parser_epilog() -> str:
   python tools/run_feature_ablations.py --model graphsage --gnn-dataset <custom_dataset.pt> --output-root <out_dir> --generate-splits
   python tools/run_feature_ablations.py --model gatv2 --gnn-dataset <custom_dataset.pt> --control14-run-dir <control14_dir> --output-root <out_dir> --generate-splits
   python tools/run_feature_ablations.py --model sparsemeshcnn --meshcnn-dataset <meshcnn_superset.pt> --output-root <out_dir> --generate-splits
-  python tools/run_feature_ablations.py --model graphsage --gnn-dataset <custom_dataset.pt> --combinatorial-suite 1 2 3 4 5 --output-root <out_dir> --generate-splits
-  python tools/run_feature_ablations.py --model gatv2 --gnn-dataset datasets/600_dual_gnn.pt --control14-run-dir runs/control14 --combinatorial-suite 2 --output-root runs/003_ablations_gatv2 --generate-splits --seeds 11 22 33 --exclude-case ao_dihedral ao_density
+  python tools/run_feature_ablations.py --model graphsage --gnn-dataset <custom_dataset.pt> --experiments control14 ao_sdf_dihedral_symmetry_density --output-root <out_dir> --generate-splits
 """
 
 
@@ -184,7 +160,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         '--experiments',
         nargs='+',
-        choices=tuple(ALL_EXPERIMENT_SPECS),
+        choices=tuple(EXPERIMENT_SPECS),
         default=list(FULL_ABLATION_SUITE),
     )
     parser.add_argument('--seeds', type=int, nargs='+', default=[DEFAULT_SEED], help='training/split seeds')
@@ -200,8 +176,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument('--test-ratio', type=float, default=0.10)
     parser.add_argument('--keep-going', action='store_true', help='continue after failed seed runs')
     parser.add_argument(
-        '--graphsage-mean', '--mean_debug',
-        dest='mean_debug',
+        '--graphsage-mean',
         action='store_true',
         help='use mean aggregation for GraphSAGE (default: LSTM)',
     )
@@ -209,22 +184,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         '--exclude-case',
         dest='exclude_cases',
         nargs='+',
-        choices=tuple(ALL_EXPERIMENT_SPECS),
+        choices=tuple(EXPERIMENT_SPECS),
         default=[],
         help='skip named experiment cases while preserving existing reports',
     )
-    parser.add_argument(
-        '--combinatorial-suite',
-        type=int,
-        nargs='+',
-        choices=VALID_COMBINATORIAL_COUNTS,
-        metavar='N',
-        default=None,
-        help='run baseline plus all custom-feature combinations for each requested feature count',
-    )
     args = parser.parse_args(argv)
-    if args.combinatorial_suite is not None:
-        args.experiments = combinatorial_suite(args.combinatorial_suite)
+    if args.graphsage_mean and args.model != 'graphsage':
+        parser.error('--graphsage-mean requires --model graphsage')
     if args.exclude_cases:
         excluded = set(args.exclude_cases)
         args.experiments = [name for name in args.experiments if name not in excluded]

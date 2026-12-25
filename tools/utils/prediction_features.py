@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 from typing import Any
 
+from preprocessing.canonical_mesh import resolve_endpoint_order
 from preprocessing.feature_registry import PAPER14_FEATURE_NAMES, ResolvedFeatureSet, resolve_feature_selection
 from tools.utils.prediction_common import PredictionError, coerce_dict, coerce_list, normalize_metadata_name
 
@@ -28,10 +29,6 @@ def selection_from_feature_flags(flags: dict[str, bool]) -> ResolvedFeatureSet:
         enable_density=flags['density'],
         enable_thickness_sdf=flags['thickness_sdf'],
     )
-
-
-def default_endpoint_order_for_selection(selection: ResolvedFeatureSet) -> str:
-    return 'random' if selection.feature_group == 'paper14' else 'fixed'
 
 
 def _validated_endpoint_order(value: Any, field: str) -> str:
@@ -73,7 +70,7 @@ def endpoint_order_from_metadata_sources(
     if len(set(orders.values())) > 1:
         declarations = ', '.join(f'{field}={order!r}' for field, order in orders.items())
         raise PredictionError(f'conflicting endpoint_order declarations: {declarations}', 'FeatureMetadataMismatch')
-    return next(iter(orders.values()), default_endpoint_order_for_selection(selection))
+    return next(iter(orders.values()), resolve_endpoint_order(selection.feature_group, 'auto'))
 
 
 def resolve_feature_bundle(

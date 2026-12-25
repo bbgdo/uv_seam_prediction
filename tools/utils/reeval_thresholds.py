@@ -10,6 +10,10 @@ from models.utils.metrics import binary_metrics_from_probs
 from tools.utils.reeval_common import DEFAULT_REPORT_GRID, TIE_BREAKING
 
 
+MAX_THRESHOLD_DECIMALS = 6
+MAX_GRID_POINTS = 10 ** MAX_THRESHOLD_DECIMALS
+
+
 def build_report_grid(spec: str | None = None) -> list[float]:
     if spec is None or not spec.strip():
         values = list(DEFAULT_REPORT_GRID)
@@ -18,19 +22,20 @@ def build_report_grid(spec: str | None = None) -> list[float]:
         if len(parts) != 3:
             raise ValueError('--report-grid range must be start:stop:step')
         start, stop, step = parts
-        if step <= 0:
-            raise ValueError('--report-grid step must be positive')
-        values = []
-        current = start
-        while current <= stop + (step / 2):
-            values.append(round(current, 12))
-            current += step
+        if not 0 <= start <= stop <= 1:
+            raise ValueError('--report-grid requires 0 <= start <= stop <= 1')
+        if not math.isfinite(step) or step <= 0:
+            raise ValueError('--report-grid step must be finite and positive')
+        steps = (stop - start) / step + 0.5
+        if steps >= MAX_GRID_POINTS:
+            raise ValueError(f'--report-grid supports at most {MAX_GRID_POINTS:,} points')
+        values = [round(start + index * step, 12) for index in range(int(steps) + 1)]
     else:
         values = [float(part.strip()) for part in spec.split(',') if part.strip()]
 
     cleaned = []
     for value in values:
-        if value < 0 or value > 1:
+        if not 0 <= value <= 1:
             raise ValueError(f'threshold must be between 0 and 1, got {value}')
         if math.isclose(value, 1.0):
             continue
@@ -74,8 +79,8 @@ def _compute_threshold_metrics_on_grid(
     label_arr: np.ndarray,
     threshold_decimals: int,
 ) -> dict[str, Any]:
-    if threshold_decimals < 0:
-        raise ValueError('--threshold-decimals must be non-negative')
+    if not 0 <= threshold_decimals <= MAX_THRESHOLD_DECIMALS:
+        raise ValueError(f'threshold_decimals must be between 0 and {MAX_THRESHOLD_DECIMALS}')
 
     step = 10.0 ** (-threshold_decimals)
     thresholds = np.round(np.arange(0.0, 1.0, step, dtype=np.float64), threshold_decimals)

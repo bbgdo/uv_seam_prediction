@@ -1,4 +1,5 @@
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
+from io import StringIO
 import json
 import tempfile
 import unittest
@@ -7,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from preprocessing.compute_features import compute_edge_features
+from preprocessing.compute_features import compute_edge_features, main as inspect_features
 from preprocessing.obj_parser import parse_obj
 from preprocessing.build_gnn_dataset import (
     build_dual_data,
@@ -17,7 +18,8 @@ from preprocessing.build_gnn_dataset import (
     validate_saved_gnn_feature_metadata,
 )
 from preprocessing.canonical_mesh import build_feature_mesh_from_topology
-from preprocessing.feature_registry import PAPER14_FEATURE_NAMES
+from preprocessing.build_meshcnn_dataset import build_meshcnn_sample, main as build_meshcnn_dataset
+from preprocessing.feature_registry import PAPER14_FEATURE_NAMES, resolve_feature_selection
 from preprocessing.seam_labels import extract_seam_truth
 from preprocessing.topology import WeldConfig, build_topology
 
@@ -69,6 +71,48 @@ def _topology_and_truth(path: Path):
 
 
 class ExactObjDatasetGraphTests(unittest.TestCase):
+    def test_dataset_representations_share_edge_order_features_and_labels(self):
+        selection = resolve_feature_selection('custom', enable_dihedral=True, enable_density=True)
+        with _obj_file(NON_SEAM_SHARED_EDGE) as path:
+            for endpoint_order in ('fixed', 'random'):
+                with self.subTest(endpoint_order=endpoint_order):
+                    graph = build_dual_data(process_mesh(
+                        path,
+                        feature_group='custom',
+                        enable_dihedral=True,
+                        enable_density=True,
+                        endpoint_order=endpoint_order,
+                        endpoint_seed=9,
+                    ))
+                    mesh = build_meshcnn_sample(path, selection, endpoint_order, endpoint_seed=9)
+                    torch.testing.assert_close(graph.unique_edges, mesh.unique_edges, rtol=0, atol=0)
+                    torch.testing.assert_close(graph.x, mesh.edge_features, rtol=0, atol=0)
+                    torch.testing.assert_close(graph.y, mesh.edge_labels, rtol=0, atol=0)
+                    self.assertEqual(graph.feature_names, mesh.feature_names)
+                    self.assertEqual(graph.boundary_edge_count, mesh.boundary_edge_count)
+
+    def test_both_builders_reject_missing_uv_indices(self):
+        with _obj_file(NON_SEAM_SHARED_EDGE.replace('4/4', '4')) as path:
+            with self.assertRaisesRegex(ValueError, 'requires vt indices for every face corner'):
+                process_mesh(path)
+            with self.assertRaisesRegex(ValueError, 'requires vt indices for every face corner'):
+                build_meshcnn_sample(path, resolve_feature_selection('paper14'))
+
+    def test_meshcnn_builder_rejects_negative_mesh_limit(self):
+        # A negative list slice previously let this build a partial dataset.
+        with _mesh_dir_with_files({'one.obj': NON_SEAM_SHARED_EDGE, 'two.obj': NON_SEAM_SHARED_EDGE}) as path:
+            output = path.parent / 'dataset.pt'
+            with self.assertRaises(SystemExit) as error:
+                build_meshcnn_dataset([str(path), '--max-meshes', '-1', '--output', str(output)])
+            self.assertEqual(error.exception.code, 2)
+            self.assertFalse(output.exists())
+
+    def test_feature_diagnostic_uses_the_requested_features_without_uvs(self):
+        with _obj_file(NON_SEAM_SHARED_EDGE.replace('4/4', '4')) as path, redirect_stdout(StringIO()) as result:
+            inspect_features([str(path), '--feature-group', 'custom', '--enable-dihedral', '--endpoint-order', 'fixed'])
+        self.assertIn('edges: 5, features: 15', result.getvalue())
+        self.assertIn('signed_dihedral', result.getvalue())
+
     def test_exact_obj_labels_follow_unique_edge_order(self):
         with _obj_file(NON_SEAM_SHARED_EDGE) as path:
             topology, seam_truth = _topology_and_truth(path)

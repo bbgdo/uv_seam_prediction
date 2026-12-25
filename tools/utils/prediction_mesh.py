@@ -12,35 +12,29 @@ from torch_geometric.data import Data
 from models.meshcnn_full.mesh import MeshCNNSample, build_mesh_adjacency
 from models.utils.seam_topology import build_seam_graph_view, compute_seam_mask_diagnostics, diagnostics_to_json_dict
 from preprocessing.build_gnn_dataset import build_dual_edge_index_from_unique_edges
+from preprocessing.canonical_mesh import EmptyMeshError, build_feature_mesh_from_topology, canonical_edge_order_mismatch
 from preprocessing.feature_registry import ResolvedFeatureSet
 from preprocessing.label_sources import INFERENCE_LABEL_SOURCE
-from preprocessing.topology import CanonicalTopology
+from preprocessing.topology import CanonicalTopology, EdgeKey
 from tools.utils.prediction_common import PredictionError
 
 
 def build_feature_mesh_from_canonical_topology(topology: CanonicalTopology) -> trimesh.Trimesh:
-    vertices = np.asarray(topology.canonical_vertices, dtype=np.float64)
-    faces = np.asarray([face.vertex_ids for face in topology.canonical_faces], dtype=np.int64)
-    if len(vertices) == 0 or len(faces) == 0:
-        raise PredictionError('input OBJ produced an empty feature mesh', 'InvalidMesh')
-    return trimesh.Trimesh(vertices=vertices, faces=faces, process=False)
+    try:
+        return build_feature_mesh_from_topology(topology, empty_message='input OBJ produced an empty feature mesh')
+    except EmptyMeshError as exc:
+        raise PredictionError(str(exc), 'InvalidMesh') from exc
 
 
-def assert_canonical_edge_order(unique_edges: np.ndarray, canonical_edges: tuple, mesh_path: Path) -> None:
-    expected_edges = np.asarray(canonical_edges, dtype=np.int64).reshape((-1, 2))
-    if np.array_equal(unique_edges, expected_edges):
-        return
-
-    if unique_edges.shape != expected_edges.shape:
-        detail = f'feature_edges shape={unique_edges.shape}, canonical_edges shape={expected_edges.shape}'
-    else:
-        mismatch_rows = np.flatnonzero(np.any(unique_edges != expected_edges, axis=1))
-        idx = int(mismatch_rows[0]) if len(mismatch_rows) else -1
-        detail = f'first mismatch at {idx}: feature={tuple(unique_edges[idx])}, canonical={tuple(expected_edges[idx])}'
-    raise PredictionError(
-        f'canonical edge order mismatch for {mesh_path}: {detail}',
-        'EdgeOrderMismatch',
-    )
+def assert_canonical_edge_order(
+    unique_edges: np.ndarray, canonical_edges: tuple[EdgeKey, ...], mesh_path: Path
+) -> None:
+    detail = canonical_edge_order_mismatch(unique_edges, canonical_edges)
+    if detail is not None:
+        raise PredictionError(
+            f'canonical edge order mismatch for {mesh_path}: {detail}',
+            'EdgeOrderMismatch',
+        )
 
 
 def build_dual_data(edge_features: np.ndarray, unique_edges: np.ndarray) -> Data:

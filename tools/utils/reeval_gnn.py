@@ -4,136 +4,23 @@ from pathlib import Path
 
 import torch
 
-from models.common.gnn_registry import get_gnn_model
+from models.common.gnn_registry import SUPPORTED_GNN_MODELS, get_gnn_model
 from models.common.gnn_train_data import apply_runtime_feature_selection
 from models.common.gnn_train_loop import collect_logits_labels
 from models.common.gnn_train_runtime import model_kwargs
 from models.common.gnn_config import replace_config
 from models.utils.dataset import filter_dataset_by_resolution, load_dataset, load_split_json_metadata, split_dataset
 from preprocessing.feature_registry import resolve_feature_selection
-from tools.utils.ablation_specs import EXPERIMENT_SPECS
-from tools.utils.ablation_splits import split_path_for_seed
 from tools.utils.json_io import read_json
 from tools.utils.reeval_common import SavedRun
+from tools.utils.reeval_discovery import discover_saved_runs
 from tools.utils.reeval_payloads import build_reevaluation_payload
 
 
-def infer_experiment(run_dir: Path, runs_root: Path) -> str | None:
-    try:
-        parts = run_dir.resolve().relative_to(runs_root.resolve()).parts
-    except ValueError:
-        parts = run_dir.parts
-    if 'experiments' in parts:
-        index = parts.index('experiments')
-        if index + 1 < len(parts):
-            return parts[index + 1]
-    if run_dir.parent.name in EXPERIMENT_SPECS:
-        return run_dir.parent.name
-    return None
-
-
-def parse_seed(run_dir: Path, config: dict, summary: dict) -> int:
-    for source in (config, summary):
-        value = source.get('seed')
-        if value is not None:
-            return int(value)
-    if run_dir.name.startswith('seed_'):
-        return int(run_dir.name.split('_', 1)[1])
-    raise ValueError(f'{run_dir} is missing seed metadata')
-
-
-def experiment_summary(run_dir: Path, experiment: str | None) -> dict:
-    if experiment is None:
-        return {}
-    summary_path = run_dir.parent / 'summary.json'
-    if not summary_path.exists():
-        return {}
-    payload = read_json(summary_path)
-    return payload if isinstance(payload, dict) else {}
-
-
-def select_dataset_path(
-    *,
-    config: dict,
-    experiment_summary: dict,
-    gnn_dataset: str | None,
-) -> Path:
-    if gnn_dataset:
-        return Path(gnn_dataset)
-    dataset = config.get('dataset') or experiment_summary.get('dataset')
-    if not dataset:
-        raise ValueError('missing dataset path metadata; provide --gnn-dataset')
-    return Path(dataset)
-
-
-def require_gnn_config(config: dict, run_dir: Path) -> None:
-    required = ['model_name', 'in_dim', 'hidden_dim', 'num_layers', 'dropout', 'dataset', 'seed']
-    missing = [key for key in required if config.get(key) is None]
-    if missing:
-        raise ValueError(f'{run_dir / "config.json"} missing required field(s): {", ".join(missing)}')
-    if config.get('model_name') == 'graphsage':
-        if config.get('skip_connections') is None:
-            raise ValueError(f'{run_dir / "config.json"} missing required field: skip_connections')
-
-
 def discover_saved_gnn_runs(args) -> list[SavedRun]:
-    runs_root = Path(args.runs_root)
-    if not runs_root.exists():
-        raise ValueError(f'--runs-root does not exist: {runs_root}')
-    splits_dir = Path(args.splits_dir)
-    targets: list[SavedRun] = []
-    requested_experiments = set(args.experiments or [])
-    requested_seeds = {int(seed) for seed in args.seeds} if args.seeds else None
-
-    for checkpoint_path in sorted(runs_root.rglob('best_model.pth')):
-        run_dir = checkpoint_path.parent
-        experiment = infer_experiment(run_dir, runs_root)
-        if requested_experiments and experiment not in requested_experiments:
-            continue
-
-        config_path = run_dir / 'config.json'
-        summary_path = run_dir / 'summary.json'
-        if not config_path.exists():
-            raise ValueError(f'{run_dir} has best_model.pth but no config.json')
-        if not summary_path.exists():
-            raise ValueError(f'{run_dir} has best_model.pth but no summary.json')
-
-        config = read_json(config_path)
-        summary = read_json(summary_path)
-        if not isinstance(config, dict) or not isinstance(summary, dict):
-            raise ValueError(f'{run_dir} config.json and summary.json must contain objects')
-        require_gnn_config(config, run_dir)
-
-        seed = parse_seed(run_dir, config, summary)
-        if requested_seeds is not None and seed not in requested_seeds:
-            continue
-
-        run_experiment_summary = experiment_summary(run_dir, experiment)
-        split_path = split_path_for_seed(splits_dir, seed)
-        if not split_path.exists():
-            raise ValueError(f'missing frozen split JSON for seed {seed}: {split_path}')
-        dataset_path = select_dataset_path(
-            config=config,
-            experiment_summary=run_experiment_summary,
-            gnn_dataset=args.gnn_dataset,
-        )
-
-        targets.append(SavedRun(
-            run_dir=run_dir,
-            checkpoint_path=checkpoint_path,
-            config_path=config_path,
-            summary_path=summary_path,
-            split_path=split_path,
-            dataset_path=dataset_path,
-            experiment=experiment,
-            seed=seed,
-            config=config,
-            summary=summary,
-        ))
-
-    if not targets:
-        raise ValueError('no matching GNN runs with best_model.pth were found')
-    return targets
+    model = getattr(args, 'model', 'auto')
+    models = SUPPORTED_GNN_MODELS if model == 'auto' else (model,)
+    return discover_saved_runs(args, models)
 
 
 def feature_selection_from_config(config: dict):
@@ -167,10 +54,7 @@ def runtime_config_from_saved(config: dict):
 
 
 def load_state_dict(path: Path, device: torch.device) -> dict:
-    try:
-        checkpoint = torch.load(path, map_location=device, weights_only=True)
-    except TypeError:
-        checkpoint = torch.load(path, map_location=device)
+    checkpoint = torch.load(path, map_location=device, weights_only=True)
     if not isinstance(checkpoint, dict) or not all(torch.is_tensor(value) for value in checkpoint.values()):
         raise ValueError(f'checkpoint must contain a state dict: {path}')
     return checkpoint

@@ -1,4 +1,4 @@
-import sys
+import argparse
 from pathlib import Path
 
 import numpy as np
@@ -17,11 +17,17 @@ except ModuleNotFoundError:
 
 ensure_repo_root_on_path()
 
-from preprocessing.canonical_mesh import resolve_endpoint_order  # noqa: E402
-from preprocessing.topology import canonical_edge_key  # noqa: E402
+from preprocessing.canonical_mesh import (  # noqa: E402
+    build_feature_mesh_from_topology,
+    resolve_endpoint_order,
+    validate_exact_edge_order,
+)
+from preprocessing.obj_parser import parse_obj  # noqa: E402
+from preprocessing.topology import WeldConfig, build_topology, canonical_edge_key  # noqa: E402
 from preprocessing.feature_registry import (  # noqa: E402
     ALL_ATOMIC_FEATURE_NAMES,
     DENSITY_CONFIG,
+    FEATURE_GROUP_NAMES,
     PAPER14_FEATURE_NAMES,
     ResolvedFeatureSet,
     resolve_feature_selection,
@@ -31,6 +37,7 @@ ENDPOINT_ORDERS = ('fixed', 'random')
 NORMALIZE_EPS = 1e-8
 AO_RAY_COUNT = 32
 ZSCORE_CLIP_RANGE = 3.0
+RAYCAST_BACKEND_REQUIREMENTS = 'a working Trimesh ray backend (embreex or the rtree-backed triangle fallback)'
 DENSITY_EPS = DENSITY_CONFIG['eps']
 DENSITY_LOG_CLIP = DENSITY_CONFIG['density_log_clip']
 
@@ -218,27 +225,9 @@ def compute_vertex_ao(mesh: trimesh.Trimesh) -> np.ndarray:
     hemisphere_samples = _generate_hemisphere_samples(AO_RAY_COUNT, rng)
     z_axis = np.array([0.0, 0.0, 1.0])
 
-    intersector = None
-    for loader in [
-        lambda: __import__('trimesh.ray.ray_pyembree', fromlist=['RayMeshIntersector']).RayMeshIntersector,
-        lambda: __import__('trimesh.ray.ray_triangle', fromlist=['RayMeshIntersector']).RayMeshIntersector,
-    ]:
-        try:
-            cls = loader()
-            candidate = cls(mesh)
-            test_origin = vertices[0:1] + normals[0:1] * epsilon
-            test_dir = normals[0:1]
-            candidate.intersects_any(test_origin, test_dir)
-            intersector = candidate
-            break
-        except Exception:
-            continue
-
+    intersector = _build_ray_intersector(mesh, vertices[0:1] + normals[0:1] * epsilon, normals[0:1])
     if intersector is None:
-        raise RuntimeError(
-            'AO raycasting requires pyembree or trimesh ray_triangle; '
-            'install pyembree or ensure trimesh ray_triangle is functional.'
-        )
+        raise RuntimeError(f'AO raycasting requires {RAYCAST_BACKEND_REQUIREMENTS}.')
 
     ao_values = np.zeros(n_verts, dtype=np.float32)
     batch_size = 256
@@ -268,8 +257,6 @@ def compute_vertex_ao(mesh: trimesh.Trimesh) -> np.ndarray:
         ao_values[batch_start:batch_end] = hits.mean(axis=1)
 
     return ao_values
-
-
 
 
 def compute_edge_sdf(
@@ -352,10 +339,7 @@ def compute_edge_sdf(
         flat_directions[first_valid_ray:first_valid_ray + 1],
     )
     if intersector is None:
-        raise RuntimeError(
-            'thickness_sdf raycasting requires pyembree or trimesh ray_triangle; '
-            'install pyembree or ensure trimesh ray_triangle is functional.'
-        )
+        raise RuntimeError(f'thickness_sdf raycasting requires {RAYCAST_BACKEND_REQUIREMENTS}.')
 
     try:
         hit_faces, hit_rays, hit_locations = intersector.intersects_id(
@@ -635,29 +619,55 @@ def compute_edge_features(
     return compute_edge_features_for_selection(mesh, selection, endpoint_order=endpoint_order, rng_seed=rng_seed)
 
 
-FEATURE_NAMES = PAPER14_FEATURE_NAMES
+def add_feature_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument('--feature-group', choices=FEATURE_GROUP_NAMES, default='paper14')
+    parser.add_argument('--enable-ao', action='store_true', help='Include ambient occlusion in the custom group')
+    parser.add_argument('--enable-dihedral', action='store_true', help='Include signed dihedral angles in the custom group')
+    parser.add_argument('--enable-symmetry', action='store_true', help='Include symmetry distances in the custom group')
+    parser.add_argument('--enable-density', action='store_true', help='Include relative density in the custom group')
+    parser.add_argument('--enable-thickness-sdf', action='store_true', help='Include ray-based thickness in the custom group')
+    parser.add_argument('--endpoint-order', choices=('auto', *ENDPOINT_ORDERS), default='auto')
+    parser.add_argument('--endpoint-seed', type=int, default=42)
 
 
-if __name__ == '__main__':
-    if len(sys.argv) < 2:
-        print("Usage: python compute_features.py <mesh.obj>")
-        sys.exit(1)
+def feature_selection_from_args(args: argparse.Namespace) -> ResolvedFeatureSet:
+    return resolve_feature_selection(
+        args.feature_group,
+        enable_ao=args.enable_ao,
+        enable_dihedral=args.enable_dihedral,
+        enable_symmetry=args.enable_symmetry,
+        enable_density=args.enable_density,
+        enable_thickness_sdf=args.enable_thickness_sdf,
+    )
 
-    mesh_path = Path(sys.argv[1])
-    if not mesh_path.exists():
-        print(f"[error] file not found: {mesh_path}")
-        sys.exit(1)
 
-    mesh = trimesh.load(str(mesh_path), process=False, force='mesh')
-    print(f"mesh: {mesh_path.name}  ({len(mesh.vertices)} verts, {len(mesh.faces)} faces)")
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description='Inspect edge features on a triangulated OBJ mesh.')
+    parser.add_argument('obj_path', type=Path)
+    add_feature_arguments(parser)
+    args = parser.parse_args(argv)
 
-    features, edges, _ = compute_edge_features(mesh)
+    try:
+        selection = feature_selection_from_args(args)
+        topology = build_topology(parse_obj(args.obj_path), WeldConfig.exact())
+        mesh = build_feature_mesh_from_topology(topology)
+        features, edges, _ = compute_edge_features_for_selection(
+            mesh, selection, endpoint_order=args.endpoint_order, rng_seed=args.endpoint_seed
+        )
+        validate_exact_edge_order(edges, topology.canonical_edges, args.obj_path)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
+
+    print(f"mesh: {args.obj_path.name}  ({len(mesh.vertices)} verts, {len(mesh.faces)} faces)")
     print(f"edges: {len(edges)}, features: {features.shape[1]}\n")
 
     print(f"{'feature':<20s} {'min':>10s} {'max':>10s} {'mean':>10s} {'std':>10s} {'nan?':>6s} {'inf?':>6s}")
     print('-' * 72)
-    for i, name in enumerate(FEATURE_NAMES):
-        col = features[:, i]
+    for name, col in zip(selection.feature_names, features.T):
         has_nan = 'YES' if np.any(np.isnan(col)) else 'no'
         has_inf = 'YES' if np.any(np.isinf(col)) else 'no'
         print(f'{name:<20s} {col.min():>10.4f} {col.max():>10.4f} {col.mean():>10.4f} {col.std():>10.4f} {has_nan:>6s} {has_inf:>6s}')
+
+
+if __name__ == '__main__':
+    main()

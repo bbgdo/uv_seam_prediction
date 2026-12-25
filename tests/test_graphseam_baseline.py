@@ -2,6 +2,7 @@ import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import numpy as np
 import torch
@@ -10,11 +11,13 @@ from torch_geometric.data import Data
 
 from models.gatv2.model import DualGATv2
 from models.dual_graphsage.model import DualGraphSAGE
+from models.common.gnn_train import train_gnn
 from models.common.gnn_train_data import apply_runtime_feature_selection
 from models.common.gnn_train_runtime import build_runtime_config, logger_config, model_kwargs
 from models.common.gnn_registry import get_gnn_model
 from tools.run_training import parse_args as parse_training_args
 from models.utils.experiment_log import ExperimentLogger
+from models.utils.metrics import edge_f1
 from preprocessing.compute_features import compute_edge_features
 from preprocessing.feature_registry import get_feature_group, resolve_feature_selection
 from preprocessing.build_gnn_dataset import build_dual_data
@@ -92,6 +95,41 @@ class GraphSeamBaselineTests(unittest.TestCase):
 
         self.assertTrue(any('aggr_module' in key for key in lstm_model.state_dict()))
         self.assertFalse(any('aggr_module' in key for key in mean_model.state_dict()))
+
+    def test_training_writes_first_checkpoint_when_validation_f1_stays_zero(self):
+        logits = torch.tensor([-1.0, -1.0])
+        labels = torch.tensor([0.0, 1.0])
+        metrics = edge_f1(logits, labels)
+        self.assertEqual(metrics['f1'], 0.0)
+        graph = Data(
+            x=torch.zeros(2, 14),
+            edge_index=torch.empty(2, 0, dtype=torch.long),
+            y=labels,
+            feature_names=list(resolve_feature_selection('paper14').feature_names),
+        )
+        split = [graph]
+        with TemporaryDirectory() as tmp:
+            run_dir = Path(tmp)
+            checkpoint = run_dir / 'best_model.pth'
+            checkpoint.write_bytes(b'checkpoint left by a previous run')
+            args = parse_training_args([
+                '--dataset', 'synthetic.pt', '--run-dir', str(run_dir), '--feature-group', 'paper14',
+                '--epochs', '2', '--patience', '1', '--graphsage-mean', '--hidden', '4', '--num-layers', '1',
+            ])
+            with (
+                patch('models.common.gnn_train.load_dataset', return_value=split),
+                patch('models.common.gnn_train.split_dataset', return_value=(
+                    split, split, split, {'train': [], 'val': [], 'test': []},
+                )),
+                patch('models.common.gnn_train.run_epoch', return_value=(1.0, metrics)),
+                patch('models.common.gnn_train.collect_logits_labels', return_value=(logits, labels)),
+                patch.object(ExperimentLogger, 'plot'),
+            ):
+                train_gnn(args)
+            summary = json.loads((run_dir / 'summary.json').read_text(encoding='utf-8'))
+            self.assertEqual(summary['best_epoch'], 1)
+            self.assertEqual(summary['best_val_f1'], 0.0)
+            self.assertTrue(torch.load(checkpoint, map_location='cpu', weights_only=True))
 
     def test_feature_group_shapes(self):
         mesh = _tiny_mesh()
