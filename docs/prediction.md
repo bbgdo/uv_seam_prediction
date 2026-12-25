@@ -21,7 +21,9 @@ Prediction writes JSON containing model settings, topology counts, and the selec
 
 ## Install the Blender add-on
 
-**ML Seams** declares Blender 4.0 as its minimum. The external Python process uses the [runtime environment](../README.md#install). Blender supplies its own Python API. The headless integration was exercised on Blender 4.5.5 LTS. Interactive installation and use remain unverified.
+**ML Seams** declares Blender 4.0 as its minimum. The external Python process uses the [runtime environment](../README.md#install). Blender supplies its own Python API. The headless integration was exercised on Blender 4.5.8 LTS. Interactive installation and use remain unverified.
+
+The add-on writes object-local vertex coordinates without applying object transforms. The [batch converters](../preprocessing/README.md#optional-blender-conversion) use Blender's OBJ exporter with −Z forward and Y up. Match the training export convention when comparing coordinate-dependent features or scores.
 
 Package the [add-on source](../blender_addon/uv_seam_predictor/) from the repository root. The ZIP has `uv_seam_predictor/` at its root.
 

@@ -1,6 +1,6 @@
 # UV Seam Prediction
 
-Predict which edges of a triangulated 3D mesh should be cut when unwrapping it into UV islands. The project studies how geometric features and mesh connectivity can help automate seam placement while leaving artists in control of the final cuts.
+This repository implements edge classification for UV seam placement on triangulated meshes. The [quick start](#quick-start) builds synthetic datasets. Training requires labeled meshes, and prediction requires a trained checkpoint and its configuration.
 
 ## How it works
 
@@ -41,7 +41,7 @@ python preprocessing/build_gnn_dataset.py examples --feature-group paper14 --end
 python preprocessing/build_meshcnn_dataset.py examples --feature-group paper14 --endpoint-order fixed --output runs/demo/meshcnn.pt
 ```
 
-Each builder writes a dataset and a sibling `*_manifest.json`. The two outputs describe the same five mesh edges, four of them marked as seams, with 14 feature channels per edge. Use `--overwrite` to rebuild at the same paths.
+Each builder writes a dataset and a sibling `*_manifest.json`. The two outputs describe the same five mesh edges, four of them marked as seams, with 14 feature channels per edge. Use `--overwrite` to rebuild at the same paths. This example checks data preparation only. A single mesh cannot supply independent training, validation, and test families.
 
 ## Workflows
 
@@ -58,7 +58,7 @@ python -m pip install -r requirements-dev.txt
 python -m pytest -q -rs
 ```
 
-The test suite reports CUDA-specific skips on CPU. See [training and experiments](models/README.md#reports-and-plots) for optional plotting and TensorBoard dependencies.
+The tests use synthetic fixtures and run without the research assets. CUDA-specific tests are skipped on CPU. See [training and experiments](models/README.md#reports-and-plots) for optional plotting and TensorBoard dependencies.
 
 | Directory | Contents |
 | --- | --- |

@@ -4,11 +4,13 @@ The dataset builders read triangulated OBJ files and their face-corner UV indice
 
 ## Prepare OBJ inputs
 
-1. Export one mesh per OBJ. Triangulate the faces and preserve both the vertex indexing and the UV indices at every face corner.
+1. Export one mesh per OBJ. Triangulate the faces, use consistent face winding, and preserve vertex and UV indices at every face corner.
 2. Use distinct file names. The training split derives families from the file stem after removing recognized resolution and augmentation suffixes. For example, `body_h.obj` and `body_l_aug1.obj` share the family `body`, so they stay in the same split.
 3. Check builder output for skipped meshes before using the dataset. Nonmanifold edges and invalid or incomplete face-corner UV indices can prevent labeling.
 
 The `exact_obj` label source marks boundary edges as seams. It compares the UV index pair on each side of an interior edge after aligning both faces to the same edge direction. A different index pair marks a seam, even if the UV coordinates match.
+
+Keep face order stable when comparing features. The signed dihedral calculation uses adjacent face normals in encounter order. Swapping the two faces can reverse the sign even when the mesh geometry is unchanged.
 
 Inspect label counts and individual edge records on the synthetic mesh.
 
@@ -58,6 +60,8 @@ python preprocessing/augment_meshes.py data/objs --copies 1 --seed 42 --enable-n
 Use a working copy of your inputs. The script writes `_aug0`, `_aug1`, and subsequent copies beside the source and replaces existing copies at the same names. The dataset split keeps these copies with their source family.
 
 ## Optional Blender conversion
+
+Both converters check output names before processing the batch. Choose a fresh directory if a target already exists. Give sources distinct names if they map to the same target. For example, `body` and `body_1` remain distinct model identifiers.
 
 For files you are authorized to use, the [batch converter](convert_to_obj.py) exports OBJ with UVs using Blender. It handles Blender, FBX, and glTF files, as well as Collada when the installed Blender has a Collada importer. Use `--triangulate` for dataset preparation. Existing OBJ files are copied unchanged into `already_obj/`, so triangulate those files separately if needed.
 

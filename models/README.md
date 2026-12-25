@@ -15,7 +15,9 @@ python tools/run_training.py --model graphsage --dataset runs/data/gnn_custom.pt
 - For `custom5`, use `--feature-group custom` and the five flags in the [dataset guide](../preprocessing/README.md#build-a-dataset). Use a separate run directory for each feature case.
 - For the GraphSAGE mean variant used in the component analysis, add `--graphsage-mean`.
 
-For later reevaluation, supply an explicit `--seed` and save the split with `--split-json-out`, as shown above. To reuse an existing split, pass its path with `--split-json-in`. Use the same family membership and resolution selector that were used to write the split. The single-mesh quick start demonstrates the builders. Training and evaluation require separate training, validation, and test families.
+Use separate families for training, validation, and testing. Supply an explicit `--seed` and save the split with `--split-json-out`. To reuse a split, pass its path with `--split-json-in` and keep its seed and resolution selector.
+
+By default, the trainers compute the positive class weight from training labels only. Dataset-wide class counts in the manifest are descriptive. SparseMeshCNN divides each loss by the configured accumulation step count, including in a shorter final group, and takes an optimizer step at the end of that group.
 
 ## Compare features
 
@@ -27,6 +29,8 @@ python tools/run_feature_ablations.py --model graphsage --gnn-dataset runs/data/
 
 For GATv2, change the model and omit `--graphsage-mean`. For SparseMeshCNN, also replace `--gnn-dataset` with `--meshcnn-dataset runs/data/meshcnn_custom.pt`. When comparing architectures, share the same split directory and use datasets with matching family basenames. Add `--only-generate-splits` to the example above to prepare and validate splits without launching training. Use `--experiments` to select specific cases listed in `--help`. Results go under `runs/component/<model>/experiments/<case>/seed_<seed>/`.
 
+To reuse a baseline with `--control14-run-dir`, provide the seed directory for a single run or the parent containing the seed directories. The runner checks available configuration and summary fields against the requested architecture, GraphSAGE aggregation, baseline features, seed, resolution, and family assignments. Check any warnings about incomplete historical metadata before interpreting paired differences.
+
 ## Reevaluate saved checkpoints
 
 Provide the run directories containing `best_model.pth`, `config.json`, and `summary.json`, the matching dataset, and frozen split files named `seed_<seed>.json`. Pass `--model` to select a model family. Automatic selection requires all matching runs to belong to one architecture. Use `--gnn-dataset` to point to a moved or copied GNN dataset, or `--meshcnn-dataset` for SparseMeshCNN.
@@ -35,9 +39,13 @@ Provide the run directories containing `best_model.pth`, `config.json`, and `sum
 python tools/evaluate_saved_models.py --model graphsage --runs-root runs/training/graphsage --splits-dir runs/splits --gnn-dataset runs/data/gnn_custom.pt --seeds 33 --device cpu --threshold-decimals 3 --dry-run
 ```
 
-`--dry-run` lists matching runs. Omit it to evaluate the checkpoints and write `reeval_exact_threshold.json` beside each run. Use a copy of archived runs to keep the original outputs intact.
+`--dry-run` lists matching runs and checks the requested split against saved metadata. Family membership is independent of group order and dataset location. Missing historical fields produce a warning. A match does not establish that the feature tensors are identical.
+
+Omit `--dry-run` to evaluate the checkpoints and write `reeval_exact_threshold.json` beside each run. Its `split.training_metadata_verified` field indicates whether the saved metadata supported all split checks. Use a copy of archived runs to keep the original outputs intact.
 
 The archived procedure pools raw edge predictions across each split before computing metrics. It selects a threshold on validation scores using the 1,000 cutoffs from `0.000` through `0.999` and applies the chosen threshold to the test split. Ties in validation F1 favor lower false-positive rate, then higher precision, then a higher cutoff. The training-time sweep uses a smaller grid. Use `--threshold-decimals -1` for a separate analysis using score breakpoints.
+
+Scores very close to a decimal cutoff can fall on different sides of it in the NumPy float64 grid search and the PyTorch comparison at the tensor's precision. Preserve the threshold procedure and score precision when comparing runs.
 
 ## Reports and plots
 
